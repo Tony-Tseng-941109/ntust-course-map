@@ -7,7 +7,7 @@
  *   group.minLabs: n      needCredits 的組裡，標 lab: true 的課至少要修 n 門
  *   group.bindTo: "<組 id>" 實習要綁正課：item.pair 列出可以綁的正課名稱，一門正課只能綁一門實習，
  *                          沒綁到正課的實習不算
- * 只做已有主系規則的系：電機、電子、機械、建築、營建。
+ * 這裡是電機、電子、機械、建築、營建；其他系在 others.js。
  */
 window.DOUBLES = window.DOUBLES || {};
 (function () {

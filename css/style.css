@@ -531,3 +531,15 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 .course.is-blocked .mark { cursor: default; }
 .cnote { color: var(--ink-3); }
 .sid-show .sid-label, .sid-show .sid-hint, .sid-show .sid-dept { white-space: nowrap; }
+#minor .add + .sub-head { margin-top: var(--s4); }
+
+/* 勾選後詢問學期 */
+.term-ask {
+  position: fixed; left: 50%; bottom: var(--s4); transform: translateX(-50%); z-index: 40;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s2) var(--s3);
+  width: max-content; max-width: calc(100vw - 2 * var(--s3)); padding: var(--s3) var(--s4);
+  background: var(--paper); color: var(--ink); border: 1px solid var(--ink-3); border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / .28);
+}
+.term-ask[hidden] { display: none; }
+.ta-btns { display: flex; flex-wrap: wrap; gap: var(--s2); }

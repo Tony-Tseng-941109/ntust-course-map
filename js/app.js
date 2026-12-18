@@ -11,10 +11,12 @@
   const APP_ID = "ntust-course-map";
   const LEGACY_APP_ID = "ntust-ee-course-map"; // 只支援電機系時的舊版檔案
   const LEGACY_KEY = "ntust-ee-course-map:v1";
+  const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
   const keyOf = (dept) => `ntust-course-map:${dept}`; // 舊版「每系一份」的紀錄
   const OLD_DEPT_KEY = "ntust-course-map:dept";
   const PROFILES_KEY = "ntust-course-map:profiles";
   const CURRENT_KEY = "ntust-course-map:current";
+  const THEME_KEY = "ntust-course-map:theme"; // 外觀設定，所有紀錄共用
   const pkey = (sid) => `ntust-course-map:p:${sid}`;
   const STATUSES = ["none", "planned", "taking", "done"];
   const RANK = { none: 0, planned: 1, taking: 2, done: 3 };
@@ -35,7 +37,7 @@
 
   function useDept(id) {
     D = DEPTS[id];
-    catalog = {};
+    catalog = Object.create(null);
     order = [];
     groupOf = {};
     const reg = (item, kind, extra) => {
@@ -71,14 +73,14 @@
       app: APP_ID, version: 2, dept: D.id,
       studentId: "",
       settings: { admissionYear: 113, overflow: "elective", theme: "auto" },
-      records: {}, custom: [], electiveLayout: null, double: "", minors: [], minorRecords: {}, updatedAt: null, exportedAt: null,
+      records: {}, custom: [], electiveLayout: null, double: "", minors: [], minorRecords: {}, minorCustom: [], updatedAt: null, exportedAt: null,
     };
   }
 
   const isTerm = (t) => typeof t === "string" && /^\d{2,3}-[123]$/.test(t);
 
   // 檔案或舊紀錄是哪個科系的（舊版沒有 dept 欄位，一律是電機系）
-  const deptOfRaw = (raw) => (raw && DEPTS[raw.dept] ? raw.dept : "ee");
+  const deptOfRaw = (raw) => (raw && has(DEPTS, raw.dept) ? raw.dept : "ee");
 
   function normalize(raw) {
     const s = defaultState();
@@ -97,7 +99,7 @@
       if (status !== "none" || term) s.records[id] = { status, term };
     }
     (Array.isArray(raw.custom) ? raw.custom : []).forEach((c) => {
-      if (!c || !C.customCategories[c.cat]) return;
+      if (!c || !has(C.customCategories, c.cat)) return;
       const name = String(c.name || "").trim().slice(0, 60);
       const credits = Number(c.credits);
       if (!name || !(credits >= 0)) return;
@@ -105,7 +107,7 @@
         id: typeof c.id === "string" && c.id ? c.id : newId(),
         cat: c.cat, name, credits: Math.round(credits * 2) / 2,
         code: String(c.code || "").trim().toUpperCase().slice(0, 12),
-        dim: c.cat === "gened" && C.genedDims[c.dim] ? c.dim : "",
+        dim: c.cat === "gened" && has(C.genedDims, c.dim) ? c.dim : "",
         status: STATUSES.includes(c.status) ? c.status : "done",
         term: isTerm(c.term) ? c.term : "",
       });
@@ -131,6 +133,20 @@
       const term = isTerm(r.term) ? r.term : "";
       if (r.status !== "none" || term) s.minorRecords[String(k).slice(0, 80)] = { status: r.status, term };
     }
+    // 雙主修／輔系「本系開設之選修」自行新增的課；prog 是開課的科系 id
+    (Array.isArray(raw.minorCustom) ? raw.minorCustom : []).forEach((c) => {
+      if (!c || typeof c.prog !== "string") return;
+      const name = String(c.name || "").trim().slice(0, 60);
+      const credits = Number(c.credits);
+      if (!name || !(credits >= 0)) return;
+      s.minorCustom.push({
+        id: typeof c.id === "string" && c.id ? c.id : newId(),
+        prog: c.prog.slice(0, 20), name, credits: Math.round(credits * 2) / 2,
+        code: String(c.code || "").trim().toUpperCase().slice(0, 12),
+        status: STATUSES.includes(c.status) ? c.status : "done",
+        term: isTerm(c.term) ? c.term : "",
+      });
+    });
     s.updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : null;
     s.exportedAt = typeof raw.exportedAt === "string" ? raw.exportedAt : null;
     return s;
@@ -171,6 +187,9 @@
     try { localStorage.removeItem(key); } catch (e) { /* 不能存取 */ }
   }
   const hasContent = (raw) => !!raw && (Object.keys(raw.records || {}).length > 0 || (raw.custom || []).length > 0);
+
+  const readTheme = () => { const t = readStore(THEME_KEY); return ["auto", "light", "dark"].includes(t) ? t : null; };
+  const validProfiles = (list) => list.filter((p) => p && p.sid && cleanSid(p.sid) === p.sid && has(DEPTS, p.dept));
 
   let profiles = [];
   function saveProfiles() { writeStore(PROFILES_KEY, profiles); }
@@ -217,12 +236,13 @@
   function openProfile(sid) {
     const p = profileOf(sid);
     if (!p) return;
-    const theme = state ? state.settings.theme : null;
+    const theme = readTheme() || (state ? state.settings.theme : null);
     useDept(p.dept);
     const raw = readStore(pkey(sid));
     state = raw ? normalize(raw) : defaultState();
     state.studentId = sid;
     if (theme) state.settings.theme = theme;
+    if (!readTheme()) writeStore(THEME_KEY, state.settings.theme);
     writeStore(CURRENT_KEY, sid);
   }
 
@@ -234,7 +254,7 @@
   }
 
   function createProfile(sid, dept, adopt) {
-    const theme = state ? state.settings.theme : null;
+    const theme = readTheme() || (state ? state.settings.theme : null);
     useDept(dept);
     const o = adopt ? orphanOf(dept) : null;
     state = o ? normalize(o.raw) : defaultState();
@@ -278,7 +298,7 @@
   let state = null;
   const savedProfiles = readStore(PROFILES_KEY);
   if (Array.isArray(savedProfiles)) {
-    profiles = savedProfiles.filter((p) => p && p.sid && cleanSid(p.sid) === p.sid && DEPTS[p.dept]);
+    profiles = validProfiles(savedProfiles);
   } else {
     migrate();
   }
@@ -438,10 +458,13 @@
     const proGot = coreGot + groupGot;
 
     // 專業選修
-    const elec = S.filter((e) => e.kind === "elective");
+    // 自行新增但課碼不符的不算專業選修，當成其他選修（只算總學分，或自由選修）
+    const isElec = (e) => !e.custom || electiveCodeOk(e.code);
+    const elec = S.filter((e) => e.kind === "elective" && isElec(e));
+    const badElec = S.filter((e) => e.kind === "elective" && !isElec(e));
     const elecGot = sum(elec) + (toElective ? overflowCredits : 0);
     // 自由選修（科系有訂最低學分時）：其他選修，加上超過門檻的專業選修
-    const freeGot = sum(of("free")) + Math.max(0, elecGot - D.elective.credits) + (toElective ? 0 : overflowCredits);
+    const freeGot = sum(of("free")) + sum(badElec) + Math.max(0, elecGot - D.elective.credits) + (toElective ? 0 : overflowCredits);
 
     // 國文
     const zhRead = of("zhRead");
@@ -476,7 +499,9 @@
       const ids = pathOf(g).ids;
       return { got: c.length, need: ids.length, unit: "門", pro: sum(c), proNeed: sum(ids.map((i) => catalog[i])) };
     }
-    return { got: c.length, need: g.need, unit: "門", pro: sum(c), proNeed: g.need * g.items[0].credits };
+    // 學分較多的課（電子系 2 學分實習）不能拿多的學分補別組的缺
+    const proNeed = g.need * g.items[0].credits;
+    return { got: c.length, need: g.need, unit: "門", pro: Math.min(sum(c), proNeed), proNeed };
   }
   // paths 的組採用哪一條：已選學分最多的，同分取已修較多的，都沒選取第一條
   function pathOf(g) {
@@ -538,7 +563,7 @@
   function termOptions(extra) {
     const a = state.settings.admissionYear;
     const list = [];
-    for (let y = a; y <= a + 5; y++) list.push(`${y}-1`, `${y}-2`);
+    for (let y = a; y <= a + 5; y++) list.push(`${y}-1`, `${y}-2`, `${y}-3`);
     if (extra && isTerm(extra) && !list.includes(extra)) list.push(extra);
     return list.sort(termCmp);
   }
@@ -547,12 +572,24 @@
     const [by, bs] = b.split("-").map(Number);
     return ay - by || as - bs;
   }
-  function suggestTerm(sem) {
-    const m = /^([一二三四])([上下])$/.exec(sem || "");
-    if (!m) return "";
-    const y = state.settings.admissionYear + "一二三四".indexOf(m[1]);
-    return `${y}-${m[2] === "上" ? 1 : 2}`;
+  // 課程地圖建議的學期：「三下」是一個，「三」是上下兩個，「三下、四上」「三、四」是好幾個；
+  // 只寫學年但課名有(上)／(下)的，照課名
+  function suggestTerms(e) {
+    const src = e.sem || (e.kind === "elective" && e.year ? "一二三四"[e.year - 1] : "");
+    const inName = /\(([上下])\)$/.exec(String(e.name || "").replace(/（/g, "(").replace(/）/g, ")").trim());
+    const out = [];
+    src.split("、").forEach((x) => {
+      const m = /^([一二三四])([上下])?$/.exec(x);
+      if (!m) return;
+      const y = state.settings.admissionYear + "一二三四".indexOf(m[1]);
+      const half = m[2] || (inName && inName[1]);
+      if (half !== "下") out.push(`${y}-1`);
+      if (half !== "上") out.push(`${y}-2`);
+    });
+    return out;
   }
+  // 只有一個可能時才自動帶入，其他由 askTerm 問
+  const suggestTerm = (e) => { const t = suggestTerms(e); return t.length === 1 ? t[0] : ""; };
 
   // ---------------------------------------------------------------- 工具
   const $ = (sel) => document.querySelector(sel);
@@ -689,6 +726,9 @@
   });
   $("#btn-profile-close").addEventListener("click", () => { if (!setupMode) pdlg.close(); });
   pdlg.addEventListener("cancel", (ev) => { if (setupMode) ev.preventDefault(); }); // 還沒建立紀錄時不能關掉
+  pdlg.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && setupMode) ev.preventDefault(); });
+  // 瀏覽器會強制放行連續的 Esc，被關掉就再打開
+  pdlg.addEventListener("close", () => { if (setupMode && !state.studentId && !pdlg.open) pdlg.showModal(); });
   pdlg.addEventListener("click", (ev) => { if (ev.target === pdlg && !setupMode) pdlg.close(); });
   $("#btn-profile-import").addEventListener("click", () => $("#file-import").click());
 
@@ -696,6 +736,10 @@
     const bar = $("#savebar");
     if (!storageOk) {
       bar.innerHTML = "<strong>這個瀏覽器不能自動儲存</strong>，關掉前請先按「匯出 JSON」。";
+      return;
+    }
+    if (!state.studentId) {
+      bar.innerHTML = "<strong>還沒建立修課紀錄，勾的課不會儲存</strong>，請先按上面的「學號」建立。";
       return;
     }
     const parts = ["紀錄自動存在這個瀏覽器"];
@@ -917,7 +961,7 @@
       }
     }
     if (e.kind === "zhRead" && e.status !== "none" && !P.zhReadCounted.some((x) => x.id === id)) meta.push(`<span class="tag">轉其他選修</span>`);
-    if (e.kind === "elective" && e.custom && !electiveCodeOk(e.code)) meta.push(`<span class="warn">課碼不符專業選修條件</span>`);
+    if (e.kind === "elective" && e.custom && !electiveCodeOk(e.code)) meta.push(`<span class="warn">課碼不符，不算專業選修，只算${D.free ? "自由選修" : "總學分"}</span>`);
     return `<div class="course is-${e.status}${draggable ? " is-draggable" : ""}"${draggable ? ` data-drag="${esc(id)}"` : ""}>
       <button type="button" class="mark s-${e.status}" data-mark="${esc(id)}" aria-label="${esc(e.name)}：${STATUS_LABEL[e.status]}，按一下${e.status === "done" ? "改回未修" : "標成已修"}"></button>
       <button type="button" class="cbody" data-edit="${esc(id)}">
@@ -1034,8 +1078,8 @@
   const normName = (s) => String(s).replace(/[\s＊*]/g, "").replace(/（/g, "(").replace(/）/g, ")");
   const minorRules = () => (window.MINORS || {})[state.settings.admissionYear] || null;
   const doubleRules = () => (window.DOUBLES || {})[state.settings.admissionYear] || null;
-  const minorDef = (id) => { const r = minorRules(); return r && r.list[id]; };
-  const doubleDef = (id) => { const r = doubleRules(); return r && r.list[id]; };
+  const minorDef = (id) => { const r = minorRules(); return r && has(r.list, id) ? r.list[id] : null; };
+  const doubleDef = (id) => { const r = doubleRules(); return r && has(r.list, id) ? r.list[id] : null; };
   const ruleYears = (o) => Object.keys(o || {}).filter((k) => /^\d+$/.test(k)).sort();
   const minorYears = () => ruleYears(window.MINORS);
   const doubleYears = () => ruleYears(window.DOUBLES);
@@ -1050,33 +1094,75 @@
     return out;
   }
 
-  // 主系課程（含自行新增的）依課名索引；同名多門時取狀態最前面的
+  // 主系課程（含自行新增的）依課名索引；同名的課全部留著，由 minorItem 依課碼和狀態挑
   function mainNameMap() {
     const m = new Map();
     allEntries().forEach((e) => (e.aka || [e.name]).forEach((n) => {
       const k = normName(n);
-      const cur = m.get(k);
-      if (!cur || RANK[e.status] > RANK[cur.status]) m.set(k, e);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(e);
     }));
     return m;
   }
+  const codeIn = (code, pre) => !!code && pre.includes(code.slice(0, 2)) && code[2] !== "G";
+  // 「本系開設之選修」自行新增的課：沒填課碼先算，課碼不符就不算
+  const openCodeOk = (code, pre) => !code || codeIn(code, pre);
+
   // shareOnly（例如 115 電子輔系、雙主修）：只有 share 的課能沿用（兼充）主系的課，
   // 其他和主系同名的課標成「不得兼充」，不算進去
-  function minorItem(item, nm, def) {
-    const key = normName(item.names[0]);
-    const base = { key, names: item.names, name: item.names.join(" 或 "), credits: item.credits, domain: item.domain || "",
-      share: !!item.share, lab: !!item.lab, pair: item.pair || null };
-    for (const n of item.names) {
-      const e = nm.get(normName(n));
-      if (!e) continue;
+  // ownCode（例如材料系 TX）：一定要修該系課碼的課，主系同名的課不沿用，另外記在「課名@課碼」
+  function minorItem(item, nm, def, g) {
+    const own = item.ownCode || (g && g.ownCode) || (def && def.ownCode) || null;
+    const keyOfName = (n) => normName(n) + (own ? "@" + own[0] : "");
+    const base = { key: keyOfName(item.names[0]), names: item.names, name: item.names.join(" 或 "), credits: item.credits, domain: item.domain || "",
+      share: !!item.share, lab: !!item.lab, pair: item.pair || null, combo: item.combo || null };
+    // 可替代的課名有好幾個時，取狀態最前面的那一門
+    const best = (arr) => arr.reduce((x, y) => (!x || RANK[y.status] > RANK[x.status] ? y : x), null);
+    const same = item.names.flatMap((n) => nm.get(normName(n)) || []);
+    let e = best(own ? same.filter((x) => codeIn(x.code, own)) : same);
+    // combo：主系有這幾門就一起看，狀態取最落後的一門
+    if (item.combo && !own) {
+      const parts = item.combo.map((n) => best(nm.get(normName(n)) || []));
+      if (parts.every(Boolean)) e = best([...(e ? [e] : []), parts.reduce((x, y) => (RANK[y.status] < RANK[x.status] ? y : x))]);
+    }
+    if (e) {
       if (def && def.shareOnly && !item.share) return Object.assign(base, { blocked: e, status: "none", term: "" });
       return Object.assign(base, { linked: e, status: e.status, term: e.term });
     }
+    if (own && same.length) base.needCode = own.join("/");
     for (const n of item.names) {
-      const r = state.minorRecords[normName(n)];
-      if (r) return Object.assign(base, { key: normName(n), status: r.status, term: r.term });
+      const r = state.minorRecords[keyOfName(n)];
+      if (r) return Object.assign(base, { key: keyOfName(n), status: r.status, term: r.term });
     }
     return Object.assign(base, { status: "none", term: "" });
+  }
+
+  // 一個雙主修／輔系每組的課：規則列出的課，加上 open 組裡自行新增的課、主系自行新增且課碼符合的課
+  function programItems(p, nm) {
+    const lists = p.def.groups.map((g) => g.items.map((i) => minorItem(i, nm, p.def, g)));
+    const used = new Set(lists.flat().map((it) => it.linked && it.linked.id).filter(Boolean));
+    p.def.groups.forEach((g, gi) => {
+      if (!g.open) return;
+      state.custom.map((x) => entryOf(x.id)).filter((e) => !used.has(e.id) && codeIn(e.code, g.open)).forEach((e) => {
+        lists[gi].push({ key: "c:" + e.id, names: [e.name], name: e.name, credits: e.credits, domain: "", linked: e, status: e.status, term: e.term });
+      });
+      state.minorCustom.filter((x) => x.prog === p.id).forEach((x) => {
+        lists[gi].push({ key: "x:" + x.id, names: [x.name], name: x.name, credits: x.credits, domain: "", extraId: x.id, code: x.code,
+          badCode: !openCodeOk(x.code, g.open), status: x.status, term: x.term });
+      });
+      // 同名的課只算一次：清單上已經勾的優先，其次是狀態最前面、最早新增的
+      const isExtra = (it) => /^[cx]:/.test(it.key);
+      const listed = new Set(lists.flat().filter((it) => !isExtra(it) && it.status !== "none").flatMap((it) => it.names.map(normName)));
+      const kept = new Set();
+      lists[gi].filter((it) => isExtra(it) && it.status !== "none" && !it.badCode)
+        .sort((a, b) => RANK[b.status] - RANK[a.status])
+        .forEach((it) => {
+          const k = normName(it.name);
+          if (listed.has(k) || kept.has(k)) it.dup = true;
+          else kept.add(k);
+        });
+    });
+    return lists;
   }
 
   // 實習綁正課（一門正課只能綁一門實習）：二分圖匹配，回傳綁到正課的實習
@@ -1099,12 +1185,13 @@
   // th 同主系：3 只算已修、2 加修課中、1 加計劃中
   function computeMinor(p, th, nm) {
     const def = p.def;
-    const taken = (it) => RANK[it.status] >= th && RANK[it.status] > 0;
+    const taken = (it) => RANK[it.status] >= th && RANK[it.status] > 0 && !it.badCode && !it.dup;
+    const lists = programItems(p, nm);
     const seen = new Set();
     const byId = {};
     let total = 0;
-    const groups = def.groups.map((g) => {
-      const items = g.items.map((i) => minorItem(i, nm, def));
+    const groups = def.groups.map((g, gi) => {
+      const items = lists[gi];
       let t = items.filter(taken);
       if (g.bindTo && byId[g.bindTo]) {
         const ok = bindLabs(t, byId[g.bindTo].taken);
@@ -1113,7 +1200,8 @@
       }
       if (!g.extra) t.forEach((it) => { if (!seen.has(it.key)) { seen.add(it.key); total += it.credits; } });
       let got, need, unit, ok, domains = 0, labs = 0;
-      if (g.all) { got = t.length; need = items.length; unit = "門"; ok = got >= need; }
+      if (g.optional) { got = sum(t); need = null; unit = "學分"; ok = true; }
+      else if (g.all) { got = t.length; need = items.length; unit = "門"; ok = got >= need; }
       else if (g.needCredits) {
         got = sum(t); need = g.needCredits; unit = "學分";
         domains = new Set(t.map((it) => it.domain)).size;
@@ -1131,8 +1219,7 @@
   function minorOnlyEntries() {
     const nm = mainNameMap();
     const out = new Map();
-    programs().forEach((p) => p.def.groups.forEach((g) => g.items.forEach((i) => {
-      const it = minorItem(i, nm, p.def);
+    programs().forEach((p) => programItems(p, nm).forEach((list) => list.forEach((it) => {
       if (!it.linked && !it.blocked && it.status !== "none" && !out.has(it.key)) {
         out.set(it.key, { id: "m:" + it.key, name: it.name, credits: it.credits, status: it.status, term: it.term, kind: "minor", prog: p.label });
       }
@@ -1154,10 +1241,15 @@
     if (it.term) meta.push(esc(it.term));
     if (it.status !== "none" && it.status !== "done") meta.push(STATUS_LABEL[it.status]);
     if (it.domain) meta.push(esc(it.domain));
+    if (it.code) meta.push(esc(it.code));
+    if (it.badCode) meta.push(`<span class="warn">課碼不符，不算</span>`);
+    if (it.dup) meta.push(`<span class="warn">和其他課同名，不重複算</span>`);
+    if (it.needCode) meta.push(`<span title="主系有同名的課，但要修這個課碼的課才算">需 ${esc(it.needCode)} 課碼，不沿用主系</span>`);
+    if (it.combo) meta.push(`或 ${it.combo.map(esc).join("＋")}`);
     if (it.unbound) meta.push(`<span class="warn">沒有可綁的正課，不算</span>`);
     if (it.linked) meta.push(`<span class="tag">${it.share ? "兼充主系課程" : "主系課程"}</span>`);
     const mark = it.linked ? `data-mark="${esc(it.linked.id)}"` : `data-mmark="${esc(it.key)}"`;
-    const edit = it.linked ? `data-edit="${esc(it.linked.id)}"` : `data-medit="${esc(it.key)}" data-mname="${esc(it.name)}"`;
+    const edit = it.linked ? `data-edit="${esc(it.linked.id)}"` : it.extraId ? `data-mxedit="${esc(it.extraId)}"` : `data-medit="${esc(it.key)}" data-mname="${esc(it.name)}"`;
     return `<div class="course is-${it.status}">
       <button type="button" class="mark s-${it.status}" ${mark} aria-label="${esc(it.name)}：${STATUS_LABEL[it.status]}"></button>
       <button type="button" class="cbody" ${edit}>
@@ -1203,12 +1295,13 @@
         const pg = p.groups[gi];
         const extra = (gd.g.minDomains ? `・${gd.domains} / ${gd.g.minDomains} 個領域` : "") + (gd.g.minLabs ? `・實習 ${gd.labs} / ${gd.g.minLabs} 門` : "");
         return `<p class="sub-head${gd.g.extra ? " sub-minor" : ""}"><span>${esc(gd.g.name)}${gd.g.minDomains ? `<span class="zone-note">至少跨 ${gd.g.minDomains} 個領域</span>` : ""}</span>
-          <span class="num${pg.ok ? "" : " is-due"}">${fmt(gd.got)} / ${fmt(gd.need)} ${gd.unit}${extra}</span></p>
-          <div class="cols-3">${pg.items.map(minorTile).join("")}</div>`;
+          <span class="num${pg.ok ? "" : " is-due"}">${fmt(gd.got)}${gd.need == null ? "" : ` / ${fmt(gd.need)}`} ${gd.unit}${extra}</span></p>
+          <div class="cols-3">${pg.items.map(minorTile).join("")}</div>${gd.g.open ? `
+          <button type="button" class="add" data-madd="${esc(d.id)}">＋ 新增 ${esc(gd.g.open.join("／"))} 課碼的其他課程</button>` : ""}`;
       }).join("");
       return `<div class="block">
         <div class="block-head"><h3>${d.label}：${esc(def.name)}</h3>${tally(d.total, def.total, "學分")}${minorState(m)}
-          <span class="rule-note">${esc(def.note)}${def.shareOnly ? "" : " 課名和主系相同的課會直接沿用主系的勾選。"}</span></div>
+          <span class="rule-note">${esc(def.note)}${def.shareOnly || def.ownCode ? "" : " 課名和主系相同的課會直接沿用主系的勾選。"}</span></div>
         ${groups}</div>`;
     }).join("") + `<p class="minor-foot">${pick}<span class="hint">依「${sources.map(esc).join("」「")}」整理。</span></p>`;
   }
@@ -1344,6 +1437,21 @@
     dlg.showModal();
   }
 
+  // 雙主修／輔系「本系開設之選修」：自行新增或編輯
+  function openMinorExtra(prog, id) {
+    const p = programs().find((x) => x.id === prog);
+    const g = p && p.def.groups.find((x) => x.open);
+    if (!g) return;
+    const x = id && state.minorCustom.find((c) => c.id === id);
+    editing = { minorProg: prog, minorId: id || "" };
+    dlg.dataset.prefix = g.open.join("/");
+    setupDialog("minor", x || { name: "", credits: 3, code: "", status: "done", term: "" });
+    $("#dlg-course-title").textContent = `${x ? "編輯" : "新增"}${p.def.name}（${p.label}）課程`;
+    $("#btn-delete").hidden = !x;
+    dlg.showModal();
+    if (!x) form.elements.name.focus();
+  }
+
   function openAdd(cat) {
     editing = { cat };
     setupDialog(cat, { name: "", credits: cat === "social" ? 1 : cat === "gened" || cat === "english" ? 2 : 3, code: "", dim: "", status: "done", term: "" });
@@ -1381,6 +1489,17 @@
     let w = "";
     const code = f.code.value.trim().toUpperCase();
     if (cat === "elective" && code && !electiveCodeOk(code)) w = `這個課碼不是 ${D.elective.codePrefixes.join("/")} 開頭，或第三碼為 G（通識），不算專業選修。`;
+    if (cat === "minor") {
+      const pre = dlg.dataset.prefix;
+      if (!code) w = `請填課碼確認：只有 ${pre} 開頭的課才算。`;
+      else if (!codeIn(code, pre.split("/"))) w = `這個課碼不是 ${pre} 開頭，或第三碼為 G（通識），不會計入。`;
+      else {
+        const p = programs().find((x) => x.id === editing.minorProg);
+        const nameKey = normName(f.name.value);
+        if (p && p.def.groups.some((g) => g.items.some((i) => i.names.some((n) => normName(n) === nameKey)))) w = "清單裡已經有這門課，直接勾選就好；兩邊都勾只會算一次。";
+        else if (state.minorCustom.some((c) => c.prog === editing.minorProg && c.id !== editing.minorId && normName(c.name) === nameKey)) w = "已經新增過同名的課，只會算一次。";
+      }
+    }
     if (cat === "gened" && !f.dim.value) w = "沒選向度的通識課只算學分，不算向度。";
     $("#dlg-warn").textContent = w;
   }
@@ -1398,6 +1517,18 @@
       save();
       return;
     }
+    if (editing.minorProg) {
+      const credits = Math.round(Number(f.credits.value) * 2) / 2;
+      const name = f.name.value.trim();
+      if (!name || !(credits >= 0)) return;
+      const data = { name, credits, code: f.code.value.trim().toUpperCase(), status, term };
+      const x = state.minorCustom.find((c) => c.id === editing.minorId);
+      if (x) Object.assign(x, data);
+      else state.minorCustom.push(Object.assign({ id: newId(), prog: editing.minorProg }, data));
+      dlg.close();
+      save();
+      return;
+    }
     if (editing.id && catalog[editing.id]) {
       if (status === "none" && !term) delete state.records[editing.id];
       else state.records[editing.id] = { status, term };
@@ -1409,7 +1540,9 @@
         name, credits, code: f.code.value.trim().toUpperCase(),
         dim: dlg.dataset.cat === "gened" ? f.dim.value : "", status, term,
       };
-      if (editing.id) Object.assign(state.custom.find((x) => x.id === editing.id), data);
+      const old = editing.id && state.custom.find((x) => x.id === editing.id);
+      if (old) Object.assign(old, data);
+      else if (!editing.cat) { dlg.close(); alert("這門課已經在別的分頁刪除了。"); return; }
       else {
         editing.id = newId();
         state.custom.push(Object.assign({ id: editing.id, cat: editing.cat }, data));
@@ -1423,10 +1556,43 @@
   });
   $("#btn-cancel").addEventListener("click", () => dlg.close());
   $("#btn-delete").addEventListener("click", () => {
-    const x = state.custom.find((c) => c.id === editing.id);
+    const x = editing.minorProg ? state.minorCustom.find((c) => c.id === editing.minorId) : state.custom.find((c) => c.id === editing.id);
     if (!x || !confirm(`刪除「${x.name}」？`)) return;
-    state.custom = state.custom.filter((c) => c.id !== editing.id);
+    if (editing.minorProg) state.minorCustom = state.minorCustom.filter((c) => c !== x);
+    else state.custom = state.custom.filter((c) => c.id !== editing.id);
     dlg.close();
+    save();
+  });
+
+  // 課程地圖只寫學年時，勾選後問一下是哪個學期，點一下就填好；不理它就維持未填
+  let termAskTimer = 0;
+  function hideTermAsk() {
+    clearTimeout(termAskTimer);
+    $("#term-ask").hidden = true;
+  }
+  function askTerm(e) {
+    const opts = suggestTerms(e);
+    const box = $("#term-ask");
+    if (opts.length < 2) return hideTermAsk();
+    box.innerHTML = `<span class="ta-text">「${esc(e.name)}」是哪個學期修的？</span>
+      <span class="ta-btns">${opts.map((t) => `<button type="button" class="btn btn-sm" data-ask-term="${t}">${esc(termLabel(t))}</button>`).join("")}
+      <button type="button" class="btn btn-sm btn-ghost" data-ask-term="">先不填</button></span>`;
+    box.dataset.id = e.id;
+    box.dataset.sid = state.studentId;
+    box.hidden = false;
+    clearTimeout(termAskTimer);
+    termAskTimer = setTimeout(hideTermAsk, 15000);
+  }
+  $("#term-ask").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-ask-term]");
+    if (!b) return;
+    const { id, sid } = $("#term-ask").dataset;
+    const t = b.dataset.askTerm;
+    hideTermAsk();
+    if (!t || sid !== state.studentId) return;
+    const x = state.custom.find((c) => c.id === id) || state.records[id];
+    if (!x) return;
+    x.term = t;
     save();
   });
 
@@ -1440,16 +1606,21 @@
       if (e.custom) {
         state.custom.find((x) => x.id === id).status = next;
       } else {
-        const term = e.term || (next === "done" ? suggestTerm(e.sem) : "");
+        const term = e.term || (next === "done" ? suggestTerm(e) : "");
         if (next === "none" && !term) delete state.records[id];
         else state.records[id] = { status: next, term };
       }
       save();
+      const now = entryOf(id);
+      if (next === "done" && !now.term) askTerm(now);
+      else hideTermAsk();
       return;
     }
     const mmark = ev.target.closest("[data-mmark]");
     if (mmark) {
       const k = mmark.dataset.mmark;
+      const x = k.startsWith("x:") && state.minorCustom.find((c) => "x:" + c.id === k);
+      if (x) { x.status = x.status === "done" ? "none" : "done"; save(); return; }
       const r = state.minorRecords[k] || { status: "none", term: "" };
       const next = r.status === "done" ? "none" : "done";
       if (next === "none" && !r.term) delete state.minorRecords[k];
@@ -1459,6 +1630,10 @@
     }
     const medit = ev.target.closest("[data-medit]");
     if (medit) return openMinorCourse(medit.dataset.medit, medit.dataset.mname);
+    const mxedit = ev.target.closest("[data-mxedit]");
+    if (mxedit) return openMinorExtra(state.minorCustom.find((c) => c.id === mxedit.dataset.mxedit).prog, mxedit.dataset.mxedit);
+    const madd = ev.target.closest("[data-madd]");
+    if (madd) return openMinorExtra(madd.dataset.madd);
     if (ev.target.closest("[data-minor-settings]")) return $("#btn-settings").click();
     const edit = ev.target.closest("[data-edit]");
     if (edit) return openCourse(edit.dataset.edit);
@@ -1476,18 +1651,23 @@
     $("#settings-dept").textContent = `科系：${D.name}（建立紀錄時綁定，不能更改）`;
     sform.querySelector(`input[name=overflow][value=${state.settings.overflow}]`).checked = true;
     sform.querySelector(`input[name=theme][value=${state.settings.theme}]`).checked = true;
+    f.double.dataset.want = state.double;
+    f.minor1.dataset.want = state.minors[0] || "";
+    f.minor2.dataset.want = state.minors[1] || "";
     fillMinorSelects();
     sdlg.showModal();
   });
   $("#btn-settings-cancel").addEventListener("click", () => sdlg.close());
   // 雙主修、輔系選單：依設定的入學學年找規則（改了入學學年要重新整理選項）
-  function fillSelect(sel, rules, cur) {
+  function fillSelect(sel, rules) {
     const opts = rules ? Object.entries(rules.list).filter(([id]) => id !== D.id) : [];
-    const v = (sel.dataset.touched && sel.value) || cur || "";
-    sel.innerHTML = `<option value="">不修</option>` + opts.map(([id, m]) => `<option value="${esc(id)}">${esc(m.name)}</option>`).join("");
+    const v = sel.dataset.want;
+    sel.innerHTML = `<option value="">不修</option>` + C.colleges.map((col) => {
+      const in_ = opts.filter(([id]) => ((DEPTS[id] || {}).college || "學位學程") === col);
+      return in_.length ? `<optgroup label="${esc(col)}">${in_.map(([id, m]) => `<option value="${esc(id)}">${esc(m.name)}</option>`).join("")}</optgroup>` : "";
+    }).join("");
     sel.value = opts.some(([id]) => id === v) ? v : "";
     sel.disabled = !rules;
-    delete sel.dataset.touched;
   }
   function fillMinorSelects() {
     const f = sform.elements;
@@ -1498,13 +1678,12 @@
       dr ? `雙主修最多 1 個` : `還沒有 ${adm} 學年度的雙主修規則（目前有：${doubleYears().join("、") || "無"}）`,
       mr ? `輔系最多 ${MINOR_MAX} 個` : `還沒有 ${adm} 學年度的輔系規則（目前有：${minorYears().join("、") || "無"}）`,
     ].join("；") + "。同一個系不能同時是雙主修和輔系，學分都另外計算，不算進主系畢業學分。";
-    fillSelect(f.double, dr, state.double);
-    [f.minor1, f.minor2].forEach((sel, i) => fillSelect(sel, mr, state.minors[i]));
+    fillSelect(f.double, dr);
+    [f.minor1, f.minor2].forEach((sel) => fillSelect(sel, mr));
   }
-  sform.elements.admissionYear.addEventListener("change", () => {
-    [sform.elements.double, sform.elements.minor1, sform.elements.minor2].forEach((s) => (s.dataset.touched = "1"));
-    fillMinorSelects();
-  });
+  sform.elements.admissionYear.addEventListener("change", fillMinorSelects);
+  [sform.elements.double, sform.elements.minor1, sform.elements.minor2].forEach((sel) =>
+    sel.addEventListener("change", () => { sel.dataset.want = sel.value; }));
   sform.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const f = sform.elements;
@@ -1513,13 +1692,14 @@
       alert("同一個系不能同時是雙主修和輔系。");
       return;
     }
-    const adm = parseInt(f.admissionYear.value, 10);
-    if (adm >= 90 && adm <= 150) state.settings.admissionYear = adm;
     const sid = cleanSid(f.studentId.value);
     if (!sid) { alert("學號不能空白。"); return; }
     if (!renameProfile(sid)) return;
+    const adm = parseInt(f.admissionYear.value, 10);
+    if (adm >= 90 && adm <= 150) state.settings.admissionYear = adm;
     state.settings.overflow = sform.querySelector("input[name=overflow]:checked").value;
     state.settings.theme = sform.querySelector("input[name=theme]:checked").value;
+    writeStore(THEME_KEY, state.settings.theme);
     // 該入學學年沒有規則時（選單停用），保留原本的選擇
     state.double = dbl && dbl !== D.id ? dbl : "";
     if (!f.minor1.disabled) state.minors = [...new Set([f.minor1.value, f.minor2.value].filter((x) => x && x !== D.id))];
@@ -1528,12 +1708,14 @@
     save();
   });
   $("#btn-reset").addEventListener("click", () => {
-    if (!confirm(`清除 ${state.studentId} 的所有修課紀錄？學號、科系和設定會保留。建議先匯出 JSON 備份，清除後無法復原。`)) return;
-    const settings = state.settings;
+    if (!confirm(`清除 ${state.studentId} 的所有修課紀錄？學號、科系、雙主修／輔系的選擇和其他設定會保留。建議先匯出 JSON 備份，清除後無法復原。`)) return;
+    const { settings, double, minors } = state;
     const sid = state.studentId;
     state = defaultState();
     state.settings = settings;
     state.studentId = sid;
+    state.double = double;
+    state.minors = minors;
     sdlg.close();
     save();
   });
@@ -1574,7 +1756,7 @@
       alert("這個 JSON 不是這個課程地圖匯出的修課紀錄。");
       return;
     }
-    if (raw.dept && !DEPTS[raw.dept]) {
+    if (raw.dept && !has(DEPTS, raw.dept)) {
       alert(`這個檔案是「${raw.dept}」科系的紀錄，這個網頁還沒有這個科系的規則。`);
       return;
     }
@@ -1596,7 +1778,8 @@
     useDept(dept);
     const next = normalize(raw);
     next.studentId = sid;
-    const n = Object.values(next.records).filter((r) => r.status !== "none").length + next.custom.length;
+    const n = Object.values(next.records).filter((r) => r.status !== "none").length + next.custom.length +
+      Object.values(next.minorRecords).filter((r) => r.status !== "none").length + next.minorCustom.length;
     const msg = ex
       ? `匯入「${file.name}」到 ${sid}・${deptName}，共 ${n} 筆修課紀錄。\n這個學號目前的紀錄會被取代，確定匯入？`
       : `匯入「${file.name}」，共 ${n} 筆修課紀錄。\n會建立新的紀錄「${sid}・${deptName}」，確定匯入？`;
@@ -1772,6 +1955,52 @@
   document.addEventListener("touchmove", (ev) => { if (drag && drag.started) ev.preventDefault(); }, { passive: false });
   document.addEventListener("contextmenu", (ev) => { if (drag) ev.preventDefault(); });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && drag) endDrag(false); });
+
+  // ---------------------------------------------------------------- 多個分頁同步
+  // 別的分頁改了同一份紀錄時重新讀取，避免把舊內容整份寫回去蓋掉
+  function syncFromStore() {
+    const list = readStore(PROFILES_KEY);
+    if (!Array.isArray(list)) return;
+    profiles = validProfiles(list);
+    const switchTo = (sid) => {
+      [dlg, sdlg, ldlg, pdlg].forEach((x) => { if (x.open) x.close(); });
+      openProfile(sid);
+    };
+    const cur = readStore(CURRENT_KEY);
+    const fallback = profileOf(cur) ? cur : profiles.length ? profiles[0].sid : "";
+    if (!state.studentId) {
+      if (!fallback) return;
+      setupMode = false;
+      switchTo(fallback);
+    } else if (!profileOf(state.studentId)) { // 在別的分頁刪除或改了學號
+      if (fallback) switchTo(fallback);
+      else {
+        [dlg, sdlg, ldlg].forEach((x) => { if (x.open) x.close(); });
+        state = defaultState();
+        state.settings.theme = readTheme() || "auto";
+        render();
+        openProfiles(true);
+        return;
+      }
+    } else {
+      const raw = readStore(pkey(state.studentId));
+      const theme = readTheme();
+      const same = !raw || (raw.updatedAt === state.updatedAt && raw.exportedAt === state.exportedAt);
+      if (same && (!theme || theme === state.settings.theme)) {
+        if (pdlg.open) renderProfileList();
+        return;
+      }
+      endDrag(false);
+      openProfile(state.studentId);
+    }
+    render();
+    if (pdlg.open) renderProfileList();
+  }
+  window.addEventListener("storage", (ev) => {
+    if (ev.key && ev.key !== CURRENT_KEY && ev.key.startsWith("ntust-course-map:")) syncFromStore();
+  });
+  window.addEventListener("focus", syncFromStore);
+  window.addEventListener("pageshow", (ev) => { if (ev.persisted) syncFromStore(); });
 
   // 開發檢查用：主控台可呼叫 __courseMap.compute(3)
   window.__courseMap = { compute, get state() { return state; } };
