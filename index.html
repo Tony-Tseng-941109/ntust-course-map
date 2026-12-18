@@ -40,6 +40,7 @@
       <button type="button" class="btn" id="btn-paste">貼上成績單</button>
       <button type="button" class="btn" id="btn-import">匯入 JSON</button>
       <button type="button" class="btn btn-primary" id="btn-export">匯出 JSON</button>
+      <button type="button" class="btn" id="btn-print">列印</button>
       <button type="button" class="btn btn-ghost" id="btn-settings">設定</button>
       <input type="file" id="file-import" accept="application/json,.json" hidden>
     </div>
@@ -148,6 +149,26 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="dlg-print" class="dlg">
+  <form method="dialog" id="form-print">
+    <h3>列印修課進度</h3>
+    <p class="hint">會開啟瀏覽器的列印視窗，可以印出來，也可以在「目的地」選「另存為 PDF」。第一頁是畢業門檻摘要。</p>
+    <fieldset class="field print-opts">
+      <legend>要印的內容</legend>
+      <label><input type="checkbox" name="sid"> 學號</label>
+      <label><input type="checkbox" name="gap"> 還缺什麼</label>
+      <label><input type="checkbox" name="terms"> 各學期修課清單（從新的一頁開始）</label>
+    </fieldset>
+    <div class="dlg-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="btn-print-cancel">取消</button>
+      <button type="submit" class="btn btn-primary">列印</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="print-sheet"></div>
 
 <div id="term-ask" class="term-ask" role="status" hidden></div>
 

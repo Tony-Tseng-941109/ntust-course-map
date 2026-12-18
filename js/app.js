@@ -2252,6 +2252,91 @@
     if (b) openMark(b.dataset.termMark);
   });
 
+  // ---------------------------------------------------------------- 列印
+  // 列印時只印 #print-sheet（其他內容在 style.css 的 @media print 隱藏）。直接按瀏覽器的列印也會走 beforeprint
+  const prdlg = $("#dlg-print");
+  const prform = $("#form-print");
+  const PRINT_KEY = "ntust-course-map:print";
+  const printOpts = () => Object.assign({ sid: true, gap: true, terms: true }, readStore(PRINT_KEY) || {});
+
+  function buildSheet(o) {
+    const [d, t, p] = R;
+    const now = new Date();
+    const date = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+    const plus = (x) => (x > 0 ? fmt(x) : "–");
+    const row = (name, vals, need, unit, sub, state) => `<tr${sub ? ' class="ps-sub"' : ""}><td>${esc(name)}</td><td class="n">${fmt(vals[0])}</td>
+      <td class="n">${plus(vals[1] - vals[0])}</td><td class="n">${plus(vals[2] - vals[1])}</td><td class="n">${fmt(need)} ${unit}</td><td>${state}</td></tr>`;
+    const stateOf = (vals, need, unit) => (vals[0] >= need ? "✓ 達成" : vals[2] >= need ? "修完即達成" : `<strong>還差 ${fmt(need - vals[2])} ${unit}</strong>`);
+    const reqs = requirements(R).map((r) => row(r.name, r.vals, r.target, r.unit, r.sub, stateOf(r.vals, r.target, r.unit))).join("");
+    const progs = MR.map((m) => {
+      const vals = m.map((x) => x.total);
+      const need = m[0].def.total;
+      const state = m[0].ok ? "✓ 達成" : m[2].ok ? "修完即達成" : vals[2] < need ? stateOf(vals, need, "學分") : "<strong>條件未達成</strong>";
+      return row(`${m[0].label}：${m[0].def.name}`, vals, need, "學分", false, state);
+    }).join("");
+    const head = "<thead><tr><th>項目</th><th class=\"n\">已修</th><th class=\"n\">修課中</th><th class=\"n\">計劃中</th><th class=\"n\">需要</th><th>狀態</th></tr></thead>";
+
+    // 缺口沿用畫面上「還缺什麼」的內容；必修全列，其他選項太多時只列前幾門
+    const gaps = [...document.querySelectorAll("#gap .gap-item")].map((el) => {
+      const [title, need] = [...el.querySelectorAll("h3 > span")].map((x) => x.textContent.trim());
+      const bare = (x) => { const c = x.cloneNode(true); c.querySelectorAll(".meta").forEach((m) => m.remove()); return c.textContent.replace(/\s+/g, " ").trim(); };
+      const lis = [...el.querySelectorAll("li")].map((x) => {
+        const isProg = /^(雙主修|輔系)：/.test(title);
+        return isProg ? x.textContent.replace(/\s+/g, " ").replace("可選：", "，可選：").trim() : bare(x);
+      });
+      const max = title === "專業必修" ? Infinity : 10;
+      const list = lis.slice(0, max).join(/^(雙主修|輔系)：/.test(title) ? "；" : "、") + (lis.length > max ? ` 等 ${lis.length} 項` : "");
+      const note = [...el.querySelectorAll("p")].map(bare).join(" ").replace(/^還差 [\d.]+ 學分。\s*/, "").trim(); // 「還差」已經有一欄
+      return `<tr><td>${esc(title)}</td><td class="nw">${esc(need)}</td><td>${esc([note, list].filter(Boolean).join(" ") || "任選即可")}</td></tr>`;
+    }).join("");
+
+    const groups = new Map();
+    termEntries().forEach((e) => { const k = e.term || ""; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); });
+    const keys = [...groups.keys()].filter(Boolean).sort(termCmp).concat(groups.has("") ? [""] : []);
+    const terms = keys.map((k) => {
+      const list = groups.get(k);
+      return `<table class="ps-term"><thead><tr><th colspan="2">${k ? `${k}（${esc(termLabel(k))}）` : "沒填學期"}</th><th class="n">${fmt(sum(list))} 學分</th></tr></thead>
+        <tbody>${list.map((e) => `<tr><td>${esc(e.name)}<span class="ps-kind">${esc(kindLabel(e))}</span></td><td class="nw">${STATUS_LABEL[e.status]}</td><td class="n">${fmt(e.credits)}</td></tr>`).join("")}</tbody></table>`;
+    }).join("");
+
+    $("#print-sheet").innerHTML = `
+      <header class="ps-head"><h1>修課進度摘要</h1>
+        <p>國立臺灣科技大學 ${esc(D.name)}</p>
+        <p>${[o.sid && state.studentId && `學號 ${esc(state.studentId)}`, `${state.settings.admissionYear} 學年度入學`, `列印日期 ${date}`].filter(Boolean).join("　")}</p></header>
+      <p class="ps-total">已修 <strong>${fmt(d.total)}</strong> / ${D.totalCredits} 學分　修課中 <strong>${fmt(t.total - d.total)}</strong>　計劃中 <strong>${fmt(p.total - t.total)}</strong>　尚未安排 <strong>${fmt(Math.max(0, D.totalCredits - p.total))}</strong></p>
+      <h2>畢業門檻</h2><table class="ps-req">${head}<tbody>${reqs}</tbody></table>
+      ${progs ? `<h2>雙主修與輔系</h2><p class="ps-note">學分另外計算，不算進主系的畢業學分。</p><table class="ps-req">${head}<tbody>${progs}</tbody></table>` : ""}
+      ${o.gap ? `<h2>還缺什麼</h2>${gaps ? `<p class="ps-note">已修、修課中、計劃中都算進來之後，還沒安排到的部分。</p><table class="ps-gap"><thead><tr><th>項目</th><th>還差</th><th>內容</th></tr></thead><tbody>${gaps}</tbody></table>` : "<p>所有畢業門檻都已安排好了。</p>"}` : ""}
+      <p class="ps-foot">自行整理的進度，規則依${esc(D.basis)}，結果以學校系統和系辦公告為準。</p>
+      ${o.terms && terms ? `<section class="ps-terms"><h2>各學期修課清單</h2><div class="ps-grid">${terms}</div></section>` : ""}`;
+    // 存成 PDF 時瀏覽器會用標題當檔名
+    document.title = ["修課進度", o.sid && state.studentId, D.short, date.replace(/\//g, "-")].filter(Boolean).join("_");
+  }
+  $("#btn-print").addEventListener("click", () => {
+    if (!state.studentId) return openProfiles(true);
+    const o = printOpts();
+    ["sid", "gap", "terms"].forEach((k) => { prform.elements[k].checked = o[k]; });
+    prdlg.showModal();
+  });
+  $("#btn-print-cancel").addEventListener("click", () => prdlg.close());
+  prform.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const o = {};
+    ["sid", "gap", "terms"].forEach((k) => { o[k] = prform.elements[k].checked; });
+    writeStore(PRINT_KEY, o);
+    prdlg.close();
+    buildSheet(o);
+    window.print();
+  });
+  window.addEventListener("beforeprint", () => {
+    if (state.studentId) buildSheet(printOpts());
+    else $("#print-sheet").innerHTML = "<p>還沒有修課紀錄，請先建立紀錄再列印。</p>";
+  });
+  window.addEventListener("afterprint", () => {
+    $("#print-sheet").innerHTML = "";
+    document.title = `${D.name}課程地圖｜修課進度`;
+  });
+
   // ---------------------------------------------------------------- 總覽數字 → 課程清單
   const ldlg = $("#dlg-list");
   const FIG_TITLE = { done: "已修", taking: "修課中", planned: "計劃中" };
@@ -2421,7 +2506,7 @@
     if (!Array.isArray(list)) return;
     profiles = validProfiles(list);
     const switchTo = (sid) => {
-      [dlg, sdlg, ldlg, pdlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
+      [dlg, sdlg, ldlg, pdlg, tdlg, mdlg, prdlg].forEach((x) => { if (x.open) x.close(); });
       openProfile(sid);
       hideTermAsk();
     };
@@ -2434,7 +2519,7 @@
     } else if (!profileOf(state.studentId)) { // 在別的分頁刪除或改了學號
       if (fallback) switchTo(fallback);
       else {
-        [dlg, sdlg, ldlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
+        [dlg, sdlg, ldlg, tdlg, mdlg, prdlg].forEach((x) => { if (x.open) x.close(); });
         state = defaultState();
         state.settings.theme = readTheme() || "auto";
         histReset();
@@ -2460,7 +2545,7 @@
     if (pdlg.open) renderProfileList();
   }
   window.addEventListener("storage", (ev) => {
-    if (ev.key && ev.key !== CURRENT_KEY && ev.key.startsWith("ntust-course-map:")) syncFromStore();
+    if (ev.key && ev.key !== CURRENT_KEY && ev.key !== PRINT_KEY && ev.key.startsWith("ntust-course-map:")) syncFromStore();
   });
   window.addEventListener("focus", syncFromStore);
   window.addEventListener("pageshow", (ev) => { if (ev.persisted) syncFromStore(); });

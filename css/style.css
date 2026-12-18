@@ -590,3 +590,40 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 .hist-btn:focus-visible { outline: none; box-shadow: var(--focus); }
 .hist-btn:disabled { color: var(--line-strong); cursor: default; }
 @media (max-width: 640px) { .topbar .brand-name { display: none; } .topbar-inner { gap: var(--s2); } .hist { padding-left: var(--s1); } }
+
+/* ---------- 列印 ---------- */
+
+.print-opts label { display: flex; align-items: center; gap: var(--s2); font-weight: 400; }
+.field.print-opts input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--red); }
+#print-sheet { display: none; }
+
+@page { size: A4 portrait; margin: 14mm 13mm; }
+@media print {
+  html, body { background: #fff !important; color: #000 !important; color-scheme: light !important; } /* 深色模式下沒寫 color-scheme，紙張邊界會印成黑色 */
+  body > :not(#print-sheet) { display: none !important; }
+  #print-sheet { display: block; font: 9.5pt/1.45 var(--font-sans); color: #000; }
+  #print-sheet h1 { margin: 0 0 1mm; font-size: 17pt; font-weight: 700; }
+  #print-sheet h2 { margin: 4mm 0 1.5mm; font-size: 11.5pt; font-weight: 700; break-after: avoid; }
+  #print-sheet p { margin: 0; }
+  .ps-head { padding-bottom: 2.5mm; border-bottom: 1.5pt solid #000; }
+  .ps-total { margin-top: 2.5mm !important; font-size: 11pt; }
+  .ps-note, .ps-foot { font-size: 8pt; color: #444; }
+  .ps-note { margin-bottom: 1mm !important; break-after: avoid; }
+  .ps-foot { margin-top: 3mm !important; }
+  #print-sheet table { width: 100%; border-collapse: collapse; }
+  #print-sheet th, #print-sheet td { padding: .9mm 1.5mm; border-bottom: .5pt solid #bbb; text-align: left; vertical-align: top; }
+  #print-sheet thead th { border-bottom: 1pt solid #000; font-weight: 700; }
+  #print-sheet tr { break-inside: avoid; }
+  #print-sheet .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #print-sheet .nw { white-space: nowrap; }
+  .ps-req th:last-child, .ps-req td:last-child { width: 30mm; padding-left: 5mm !important; white-space: nowrap; }
+  #print-sheet th:first-child, #print-sheet td:first-child { padding-left: 0; }
+  #print-sheet .ps-sub td:first-child { padding-left: 4mm; color: #333; }
+  .ps-gap td:first-child { width: 34mm; }
+  .ps-terms { break-before: page; }
+  .ps-terms h2 { margin-top: 0 !important; }
+  .ps-grid { columns: 2; column-gap: 8mm; }
+  .ps-term { break-inside: avoid; margin-bottom: 5mm; }
+  .ps-term { font-size: 9pt; }
+  .ps-kind { margin-left: 1.5mm; font-size: 7.5pt; color: #555; white-space: nowrap; }
+}
