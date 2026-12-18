@@ -846,6 +846,7 @@
     const meta = [];
     if (e.custom && e.code) meta.push(esc(e.code));
     if (e.kind === "gened" && e.dim) meta.push(`${e.dim} ${esc(C.genedDims[e.dim])}`);
+    if (!e.custom && e.note) meta.push(`<span class="cnote">${esc(e.note)}</span>`);
     if (e.term) meta.push(`${esc(e.term)}`);
     if (e.status !== "none" && e.status !== "done") meta.push(STATUS_LABEL[e.status]);
     const r = P.role[id];

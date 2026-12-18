@@ -12,6 +12,7 @@
  *                    bindTo：這組的每門課要一對一綁定 bindTo 那組裡已選的一門（課程的 bind 列出可綁哪些）
  *                    選組多修的課，依設定算專業選修或只算總學分
  *   elective         專業選修；codePrefixes 有填時，自行新增的課會檢查課碼開頭
+ *   課程的 note（選用）顯示在方塊上的補充說明，例如領域、學程分類
  */
 window.DEPARTMENTS.ee = {
   id: "ee",

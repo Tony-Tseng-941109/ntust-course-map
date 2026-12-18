@@ -121,6 +121,31 @@ window.MINORS[113] = {
       ],
     },
 
+    ct: {
+      name: "營建工程系",
+      total: 22,
+      note: "材料力學須先修工程靜力學或靜力學；結構學、鋼筋混凝土設計、鋼結構設計須先修材料力學，且修課成績達 50 分或 D 以上。",
+      groups: [
+        { id: "req", name: "必修", all: true, items: [
+          { names: ["工程靜力學", "靜力學"], credits: 3 },
+          { names: ["材料力學"], credits: 3 },
+          { names: ["結構學"], credits: 3 },
+          { names: ["鋼筋混凝土設計"], credits: 3 },
+          { names: ["混凝土品質控制"], credits: 3 },
+          { names: ["混凝土試驗"], credits: 1 },
+          { names: ["土壤力學"], credits: 3 },
+        ]},
+        { id: "pick", name: "任選至少 3 學分", needCredits: 3, items: [
+          { names: ["鋼結構設計"], credits: 3 },
+          { names: ["工程材料"], credits: 3 },
+          { names: ["工程管理"], credits: 3 },
+          { names: ["基礎工程"], credits: 3 },
+          { names: ["工程規劃與控制"], credits: 3 },
+          { names: ["土壤力學試驗"], credits: 1 },
+        ]},
+      ],
+    },
+
     arch: {
       name: "建築系",
       total: 20,

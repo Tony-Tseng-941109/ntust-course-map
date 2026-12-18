@@ -529,3 +529,4 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 .block-head .state-ok, .block-head .state-plan, .block-head .state-due { font-size: 13px; }
 .course.is-blocked { opacity: .62; background: var(--paper-2); }
 .course.is-blocked .mark { cursor: default; }
+.cnote { color: var(--ink-3); }
