@@ -310,9 +310,9 @@
     state = defaultState(); // 還沒有紀錄：會先請使用者建立
   }
 
-  let undoPaste = null; // 套用成績單前的紀錄；之後有其他修改就不能再復原
+  let undoBefore = null; // 一次改很多門課（成績單、整學期）前的紀錄；之後有其他修改就不能再復原
   function save() {
-    undoPaste = null;
+    undoBefore = null;
     if ($("#term-ask").dataset.mode === "undo") hideTermAsk();
     state.updatedAt = new Date().toISOString();
     persist();
@@ -1365,9 +1365,10 @@
       <table class="bind"><thead><tr><th>${esc(unit)}</th><th>狀態</th><th>可綁定的${esc(tUnit)}</th><th>結果</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 
+  const termEntries = () => allEntries().concat(minorOnlyEntries()).filter((e) => e.status !== "none");
   function renderTerms() {
     const groups = {};
-    allEntries().concat(minorOnlyEntries()).filter((e) => e.status !== "none").forEach((e) => {
+    termEntries().forEach((e) => {
       const k = e.term || "";
       (groups[k] = groups[k] || []).push(e);
     });
@@ -1383,7 +1384,7 @@
       return `<div class="term${k === now ? " term-now" : ""}${list.length ? "" : " is-empty"}"${order ? ` style="--o:${order}"` : ""}>
         <div class="term-head"><span class="num">${k || "未填"}</span>
           <span class="term-cred">${label}<br>${list.length ? `<span class="num">${fmt(cred)}</span> 學分・${list.length} 門` : "沒有課程"}</span></div>
-        ${list.length ? `<ul>${items}</ul>` : ""}</div>`;
+        ${list.length ? `<ul>${items}</ul><button type="button" class="btn btn-sm term-mark" data-term-mark="${k}">${k ? "整學期標記" : "一次標記"}</button>` : ""}</div>`;
     };
     // 2 列 × 4 欄，照時間順序：一上 一下 二上 二下 ／ 三上 三下 四上 四下
     const main = [];
@@ -1588,9 +1589,20 @@
     clearTimeout(termAskTimer);
     termAskTimer = setTimeout(hideTermAsk, 15000);
   }
+  // 一次改很多門課之後（要在 save() 之後呼叫），60 秒內、還沒做其他修改前可以復原
+  const snapshot = () => ({ sid: state.studentId, json: JSON.stringify(state) });
+  function offerUndo(before, text) {
+    undoBefore = before;
+    const box = $("#term-ask");
+    clearTimeout(termAskTimer);
+    box.innerHTML = `<span class="ta-text">${esc(text)}</span><span class="ta-btns"><button type="button" class="btn btn-sm" data-undo>復原</button></span>`;
+    box.dataset.mode = "undo";
+    box.hidden = false;
+    termAskTimer = setTimeout(hideTermAsk, 60000);
+  }
   $("#term-ask").addEventListener("click", (ev) => {
-    if (ev.target.closest("[data-undo-paste]")) {
-      const u = undoPaste;
+    if (ev.target.closest("[data-undo]")) {
+      const u = undoBefore;
       hideTermAsk();
       if (!u || u.sid !== state.studentId) return;
       state = normalize(JSON.parse(u.json));
@@ -2034,7 +2046,7 @@
     const live = pasted.filter((r) => r.pick !== "skip");
     const dupes = live.filter((r, i) => !r.target.startsWith("new:") && live.findIndex((x) => x.target === r.target) !== i);
     if (dupes.length && !confirm(`有 ${dupes.length} 門課和其他列對到同一門：${dupes.map((r) => r.name).join("、")}。\n同一門只會記一次，確定套用？`)) return;
-    const before = { sid: state.studentId, json: JSON.stringify(state) };
+    const before = snapshot();
     let n = 0;
     live.forEach((r) => {
       if (!changes(r)) return;
@@ -2060,14 +2072,77 @@
     });
     tdlg.close();
     save();
-    undoPaste = before;
-    const box = $("#term-ask");
-    clearTimeout(termAskTimer);
-    box.innerHTML = `<span class="ta-text">已從成績單更新 ${n} 門課</span><span class="ta-btns"><button type="button" class="btn btn-sm" data-undo-paste>復原</button></span>`;
-    box.dataset.mode = "undo";
-    box.hidden = false;
-    termAskTimer = setTimeout(hideTermAsk, 60000);
+    offerUndo(before, `已從成績單更新 ${n} 門課`);
     window.scrollTo(0, 0);
+  });
+
+  // ---------------------------------------------------------------- 整學期一次標記
+  const mdlg = $("#dlg-mark");
+  const mform = $("#form-mark");
+  let marking = ""; // 正在標記的學年期，空字串是「未填」
+
+  function openMark(k) {
+    marking = k;
+    const list = termEntries().filter((e) => (e.term || "") === k);
+    if (!list.length) return;
+    // 最常見的是學期結束：修課中 → 已修；學期開始：計劃中 → 修課中。先勾好這些課
+    const from = ["taking", "planned", "done"].find((st) => list.some((e) => e.status === st));
+    $("#mark-title").textContent = k ? `${k}（${termLabel(k)}）整學期標記` : "沒填學期的課一次標記";
+    $("#mark-list").innerHTML = list.sort((a, b) => RANK[a.status] - RANK[b.status]).map((e) => `<li><label class="mrow">
+      <input type="checkbox" value="${esc(e.id)}"${e.status === from ? " checked" : ""}>
+      <span class="m-name">${esc(e.name)}<span class="cat">${esc(kindLabel(e))}・${STATUS_LABEL[e.status]}</span></span>
+      <span class="num">${fmt(e.credits)}</span></label></li>`).join("");
+    mform.querySelector(`input[name=mstatus][value=${from === "planned" ? "taking" : from === "taking" ? "done" : "keep"}]`).checked = true;
+    const sel = mform.elements.mterm;
+    fillTermSelect(sel, "");
+    sel.options[0].textContent = "不變";
+    if (k) sel.querySelector(`option[value="${k}"]`)?.remove();
+    updateMark();
+    mdlg.showModal();
+  }
+  function markPlan() {
+    const ids = new Set([...mform.querySelectorAll("#mark-list input:checked")].map((x) => x.value));
+    const to = mform.querySelector("input[name=mstatus]:checked").value;
+    const term = mform.elements.mterm.value;
+    return { to, term, list: termEntries().filter((e) => ids.has(e.id) && (e.term || "") === marking &&
+      ((to !== "keep" && e.status !== to) || (term && term !== e.term))) };
+  }
+  function updateMark() {
+    const boxes = [...mform.querySelectorAll("#mark-list input")];
+    const on = boxes.filter((x) => x.checked).length;
+    const all = $("#mark-all");
+    all.checked = on === boxes.length;
+    all.indeterminate = on > 0 && on < boxes.length;
+    const { list } = markPlan();
+    $("#mark-count").textContent = `已選 ${on} / ${boxes.length} 門`;
+    $("#btn-mark-apply").textContent = list.length ? `套用 ${list.length} 門` : "沒有要更改的課";
+    $("#btn-mark-apply").disabled = !list.length;
+  }
+  mform.addEventListener("change", (ev) => {
+    if (ev.target.id === "mark-all") mform.querySelectorAll("#mark-list input").forEach((x) => { x.checked = ev.target.checked; });
+    updateMark();
+  });
+  mform.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const { to, term, list } = markPlan();
+    if (!list.length) return;
+    const before = snapshot();
+    list.forEach((e) => {
+      const next = { status: to === "keep" ? e.status : to, term: term || e.term };
+      // 雙主修／輔系才有的課記在 minorRecords 或 minorCustom
+      const key = e.kind === "minor" ? e.id.slice(2) : "";
+      const custom = key.startsWith("x:") ? state.minorCustom.find((c) => "x:" + c.id === key) : e.custom ? state.custom.find((c) => c.id === e.id) : null;
+      if (custom) Object.assign(custom, next);
+      else (key ? state.minorRecords : state.records)[key || e.id] = next;
+    });
+    mdlg.close();
+    save();
+    offerUndo(before, [`${list.length} 門課`, to !== "keep" && `標成${STATUS_LABEL[to]}`, term && `移到 ${term}`].filter(Boolean).join("，").replace("，", "已"));
+  });
+  $("#btn-mark-cancel").addEventListener("click", () => mdlg.close());
+  $("#terms").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-term-mark]");
+    if (b) openMark(b.dataset.termMark);
   });
 
   // ---------------------------------------------------------------- 總覽數字 → 課程清單
@@ -2239,7 +2314,7 @@
     if (!Array.isArray(list)) return;
     profiles = validProfiles(list);
     const switchTo = (sid) => {
-      [dlg, sdlg, ldlg, pdlg, tdlg].forEach((x) => { if (x.open) x.close(); });
+      [dlg, sdlg, ldlg, pdlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
       openProfile(sid);
     };
     const cur = readStore(CURRENT_KEY);
@@ -2251,7 +2326,7 @@
     } else if (!profileOf(state.studentId)) { // 在別的分頁刪除或改了學號
       if (fallback) switchTo(fallback);
       else {
-        [dlg, sdlg, ldlg, tdlg].forEach((x) => { if (x.open) x.close(); });
+        [dlg, sdlg, ldlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
         state = defaultState();
         state.settings.theme = readTheme() || "auto";
         render();
@@ -2268,7 +2343,7 @@
       }
       endDrag(false);
       openProfile(state.studentId);
-      undoPaste = null; // 別的分頁有新內容，不能再整份復原
+      undoBefore = null; // 別的分頁有新內容，不能再整份復原
       hideTermAsk();
     }
     render();

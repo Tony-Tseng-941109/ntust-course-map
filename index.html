@@ -76,7 +76,7 @@
   </section>
 
   <section class="step" id="sec-term">
-    <h2 class="step-title"><span class="n" id="term-n">5</span>依學期</h2>
+    <h2 class="step-title"><span class="n" id="term-n">5</span>依學期<small>學期結束時按「整學期標記」，可以一次把修課中改成已修</small></h2>
     <div id="terms"></div>
   </section>
 
@@ -117,6 +117,32 @@
       </div>
     </div>
   </div>
+</dialog>
+
+<dialog id="dlg-mark" class="dlg dlg-mark">
+  <form method="dialog" id="form-mark">
+    <h3 id="mark-title">整學期標記</h3>
+    <fieldset class="field">
+      <legend>把選取的課標成</legend>
+      <div class="seg">
+        <label><input type="radio" name="mstatus" value="planned"><span>計劃中</span></label>
+        <label><input type="radio" name="mstatus" value="taking"><span>修課中</span></label>
+        <label><input type="radio" name="mstatus" value="done"><span>已修</span></label>
+        <label><input type="radio" name="mstatus" value="keep"><span>不變</span></label>
+      </div>
+    </fieldset>
+    <div>
+      <div class="mark-head"><label><input type="checkbox" id="mark-all"> 全選</label><span class="muted small" id="mark-count" aria-live="polite"></span></div>
+      <ul class="mark-list" id="mark-list"></ul>
+      <p class="hint">不及格或停修的課請取消勾選。</p>
+    </div>
+    <label class="field">學年期改成<select name="mterm"></select></label>
+    <div class="dlg-actions">
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="btn-mark-cancel">取消</button>
+      <button type="submit" class="btn btn-primary" id="btn-mark-apply">套用</button>
+    </div>
+  </form>
 </dialog>
 
 <div id="term-ask" class="term-ask" role="status" hidden></div>
