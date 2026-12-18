@@ -96,7 +96,7 @@ window.TRANSCRIPT = (function () {
     return Object.keys(dims).find((k) => (m ? k === m[1] && name.startsWith(dims[k].slice(0, 2)) : name === dims[k])) || "";
   }
 
-  function readRecord(cells, sectionTerm, dims, dimCell) {
+  function readRecord(cells, sectionTerm, dims, dimCell, spaced) {
     const ci = cells.findIndex((c) => isCode(c.toUpperCase()));
     const before = ci >= 0 ? cells.slice(0, ci) : [];
     let after = cells.slice(ci + 1);
@@ -115,8 +115,11 @@ window.TRANSCRIPT = (function () {
       const k = after.findIndex((c) => c.length >= 4 && termOf(c));
       if (k >= 0) { t = termOf(after[k]); after = after.filter((_, i) => i !== k); }
     }
-    const ni = after.findIndex((c) => creditsOf(c));
+    let ni = after.findIndex((c) => creditsOf(c));
     if (ni < 0) return null;
+    // 空白分隔時「日文 1 2 A」：連續兩個小數字，前一個是課名的一部分。可能猜錯，交給使用者確認
+    const numbered = !!spaced && ni > 0 && /^[1-9]$/.test(after[ni]) && /^[0-6](?:\.[05])?$/.test(after[ni + 1] || "") && (after.length > ni + 2 || +after[ni + 1] > 0);
+    if (numbered) ni++;
     let name = after.slice(0, ni).filter((c) => !KIND.test(c)).join(" ");
     if (!name) name = before.slice(ti + 1).filter((c) => !/^\d+$/.test(c) && !KIND.test(c)).join(" ");
     if (!name || !(CJK.test(name) || /[A-Za-z]{3}/.test(name))) return null;
@@ -150,7 +153,7 @@ window.TRANSCRIPT = (function () {
       else if (PASS.test(text)) { status = "done"; grade = word(PASS) || "通過"; }
       else status = "taking";
     }
-    return { term: t || sectionTerm, code: ci >= 0 ? cells[ci].toUpperCase() : "", name, credits, grade, status, dim, noCredit, unsure };
+    return { term: t || sectionTerm, code: ci >= 0 ? cells[ci].toUpperCase() : "", name, credits, grade, status, dim, noCredit, unsure: numbered ? "num" : unsure };
   }
 
   function parse(input, dims = {}) {
@@ -183,7 +186,7 @@ window.TRANSCRIPT = (function () {
         if (r) { rows.push(r); return; }
       }
       const coded = split[i].some((x) => isCode(x.toUpperCase()));
-      const r = readRecord(split[i], cur, dims);
+      const r = readRecord(split[i], cur, dims, undefined, !l.includes("\t"));
       if (r) { rows.push(r); return; }
       const h = !coded && headingTerm(l);
       if (h) { cur = h; return; }
