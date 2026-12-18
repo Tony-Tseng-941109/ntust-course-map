@@ -543,3 +543,31 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 }
 .term-ask[hidden] { display: none; }
 .ta-btns { display: flex; flex-wrap: wrap; gap: var(--s2); }
+
+/* 貼上成績單 */
+.dlg-paste { width: min(860px, calc(100vw - 32px)); }
+.dlg-paste .dlg-list-body > div { display: grid; gap: var(--s3); }
+.dlg-paste .dlg-list-body > [hidden] { display: none; }
+.paste-how { margin: 0; padding-left: 1.4em; display: grid; gap: var(--s1); color: var(--ink-2); }
+.paste-how a { color: var(--red-ink); }
+#paste-text { width: 100%; resize: vertical; padding: var(--s3); font: 13px/1.5 var(--font-mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); }
+#paste-text:focus { outline: none; border-color: var(--red); box-shadow: var(--focus); }
+#paste-rows { display: grid; gap: var(--s3); }
+#paste-rows summary { cursor: pointer; font-weight: 600; padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+#paste-rows summary .num { margin-left: var(--s2); color: var(--ink-3); font-weight: 400; }
+.prows { list-style: none; margin: 0; padding: 0; }
+.prow { display: grid; grid-template-columns: minmax(0, 1fr) 96px minmax(0, 300px); gap: var(--s1) var(--s3); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.prow.is-skip .p-name { color: var(--ink-3); }
+.p-name { display: block; }
+.p-meta, .p-note { font-size: 12px; color: var(--ink-3); }
+.p-note { grid-column: 1 / -1; margin: 0; color: var(--red-ink); }
+.prow select { width: 100%; min-width: 0; padding: 6px 8px; font: inherit; font-size: 14px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); }
+.p-target { display: grid; gap: var(--s1); min-width: 0; }
+.linkish { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.dlg-paste .dlg-list-body { padding-bottom: 0; }
+#paste-step1 { padding-bottom: var(--s5); }
+.paste-actions { position: sticky; bottom: 0; z-index: 1; padding: var(--s3) 0 var(--s4); background: var(--surface); border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .prow { grid-template-columns: minmax(0, 1fr) 96px; }
+  .p-target { grid-column: 1 / -1; }
+}

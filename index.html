@@ -33,6 +33,7 @@
       <div class="sid" id="sid"></div>
     </div>
     <div class="page-actions">
+      <button type="button" class="btn" id="btn-paste">貼上成績單</button>
       <button type="button" class="btn" id="btn-import">匯入 JSON</button>
       <button type="button" class="btn btn-primary" id="btn-export">匯出 JSON</button>
       <button type="button" class="btn btn-ghost" id="btn-settings">設定</button>
@@ -81,6 +82,42 @@
 
   <p class="foot small muted" id="foot">結果請以學校系統和系辦公告為準。</p>
 </main>
+
+<dialog id="dlg-paste" class="dlg dlg-list dlg-paste">
+  <div class="dlg-inner">
+    <div class="dlg-list-head">
+      <h3 id="paste-title">貼上成績單</h3>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-paste-close">關閉</button>
+    </div>
+    <div class="dlg-list-body">
+      <div id="paste-step1">
+        <ol class="paste-how">
+          <li>打開學校的<a href="https://stuinfosys.ntust.edu.tw/StuScoreQueryServ/StuScoreQuery/DisplayAll" target="_blank" rel="noopener noreferrer">成績查詢系統</a>，登入後看到「歷年學業成績列表」。</li>
+          <li>在那一頁全選（Ctrl／⌘＋A）、複製（Ctrl／⌘＋C）。</li>
+          <li>回到這裡貼上（Ctrl／⌘＋V）。也可以把那一頁存成網頁檔，再按「選擇網頁檔」。</li>
+        </ol>
+        <textarea id="paste-text" rows="8" spellcheck="false" aria-label="成績單內容" placeholder="在這裡貼上"></textarea>
+        <p class="hint">內容只在這個瀏覽器裡處理，不會上傳；成績和等第不會存下來，只記已修或修課中。下一步會先讓你確認，不會直接更改紀錄。</p>
+        <p class="dlg-warn" id="paste-warn"></p>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="btn-paste-file">選擇網頁檔</button>
+          <input type="file" id="file-paste" accept=".html,.htm,.txt,text/html,text/plain" hidden>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-primary" id="btn-paste-parse">開始比對</button>
+        </div>
+      </div>
+      <div id="paste-step2" hidden>
+        <p class="paste-sum" id="paste-sum" aria-live="polite"></p>
+        <div id="paste-rows"></div>
+        <div class="dlg-actions paste-actions">
+          <button type="button" class="btn" id="btn-paste-back">上一步</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-primary" id="btn-paste-apply">套用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</dialog>
 
 <div id="term-ask" class="term-ask" role="status" hidden></div>
 
@@ -219,6 +256,7 @@
 <script src="js/doubles/114.js"></script>
 <script src="js/doubles/115.js"></script>
 <script src="js/doubles/others.js"></script>
+<script src="js/transcript.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

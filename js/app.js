@@ -310,7 +310,10 @@
     state = defaultState(); // 還沒有紀錄：會先請使用者建立
   }
 
+  let undoPaste = null; // 套用成績單前的紀錄；之後有其他修改就不能再復原
   function save() {
+    undoPaste = null;
+    if ($("#term-ask").dataset.mode === "undo") hideTermAsk();
     state.updatedAt = new Date().toISOString();
     persist();
     render();
@@ -1569,6 +1572,7 @@
   function hideTermAsk() {
     clearTimeout(termAskTimer);
     $("#term-ask").hidden = true;
+    $("#term-ask").dataset.mode = "";
   }
   function askTerm(e) {
     const opts = suggestTerms(e);
@@ -1577,6 +1581,7 @@
     box.innerHTML = `<span class="ta-text">「${esc(e.name)}」是哪個學期修的？</span>
       <span class="ta-btns">${opts.map((t) => `<button type="button" class="btn btn-sm" data-ask-term="${t}">${esc(termLabel(t))}</button>`).join("")}
       <button type="button" class="btn btn-sm btn-ghost" data-ask-term="">先不填</button></span>`;
+    box.dataset.mode = "term";
     box.dataset.id = e.id;
     box.dataset.sid = state.studentId;
     box.hidden = false;
@@ -1584,6 +1589,16 @@
     termAskTimer = setTimeout(hideTermAsk, 15000);
   }
   $("#term-ask").addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-undo-paste]")) {
+      const u = undoPaste;
+      hideTermAsk();
+      if (!u || u.sid !== state.studentId) return;
+      state = normalize(JSON.parse(u.json));
+      state.studentId = u.sid;
+      state.settings.theme = readTheme() || state.settings.theme;
+      save();
+      return;
+    }
     const b = ev.target.closest("[data-ask-term]");
     if (!b) return;
     const { id, sid } = $("#term-ask").dataset;
@@ -1794,6 +1809,267 @@
     window.scrollTo(0, 0);
   });
 
+  // ---------------------------------------------------------------- 貼上成績單
+  // 解析在 transcript.js；這裡負責對到課程地圖、預覽、套用
+  const TR = window.TRANSCRIPT;
+  const tdlg = $("#dlg-paste");
+  let pasted = null; // [{ …解析結果, target, pick, dim, why, hint }]
+  // 各系自己的課碼開頭，用來判斷清單外的課是不是專業選修（有規定課碼的系用 codePrefixes）。
+  const OWN_CODE = { arch: "AD", me: "ME", et: "ET", ct: "CT", cs: "CS", ch: "CH", tx: "TX", im: "IM", ba: "BA", mb: "MB", dti: "DT", dtc: "DT", fl: "FL" };
+  const matchName = (n) => normName(String(n).normalize("NFKC")).toLowerCase()
+    .replace(/\((?:1|i)\)/g, "(一)").replace(/\((?:2|ii)\)/g, "(二)").replace(/\((?:3|iii)\)/g, "(三)").replace(/\((?:4|iv)\)/g, "(四)")
+    .replace(/[‧・·:、,.\-—–]/g, "");
+
+  function ownElective(code) {
+    if (!code || TR.isGened(code)) return false;
+    const pre = (D.elective.codePrefixes || []).length ? D.elective.codePrefixes : OWN_CODE[D.id] ? [OWN_CODE[D.id]] : [];
+    return codeIn(code, pre);
+  }
+
+  // 一列成績對到哪裡。target：課程代號、new:<類別>、own:<已新增的課 id>
+  function matchRows(rows) {
+    const byName = new Map();
+    order.forEach((id) => {
+      const e = catalog[id];
+      if (e.kind !== "pe") (e.aka || [e.name]).forEach((n) => { const k = matchName(n); if (!byName.has(k)) byName.set(k, id); });
+    });
+    const used = new Map();   // target → 列
+    const seen = new Map();   // 清單外的課：課碼或課名 → 列
+    const peIds = order.filter((id) => catalog[id].kind === "pe");
+    const out = rows.map((r, i) => Object.assign({ i }, r)).sort((a, b) => (a.term && b.term ? termCmp(a.term, b.term) : 0) || a.i - b.i);
+    out.forEach((r) => {
+      r.pick = r.status === "done" || r.status === "taking" ? r.status : "skip";
+      r.why = { fail: "不及格", drop: "停修或退選" }[r.status] || "";
+      if (r.noCredit) { r.pick = "skip"; r.why = "不計入畢業學分"; }
+      const k = matchName(r.name);
+      const base = TR.baseCode(r.code);
+      const live = r.pick !== "skip";
+      r.target = "";
+      if (byName.has(k)) r.target = byName.get(k);
+      else if (/^體育/.test(r.name) || /^PE/.test(base)) {
+        // 體育一學期一門：先找同學期已經勾的，再找空的
+        const free = peIds.filter((id) => !used.has(id));
+        r.target = free.find((id) => r.term && entryOf(id).status !== "none" && entryOf(id).term === r.term) || free.find((id) => entryOf(id).status === "none") || "new:free";
+        if (!live) r.target = free[0] || "new:free";
+      } else {
+        const own = state.custom.find((c) => !used.has("own:" + c.id) && ((base && TR.baseCode(c.code) === base) || matchName(c.name) === k));
+        if (own) r.target = "own:" + own.id;
+        else if (TR.isGened(base) || r.dim) r.target = "new:gened";
+        else if (/社會實踐/.test(r.name)) r.target = "new:social";
+        else if (/^FE/.test(base) || (/^CC/.test(base) && /英語|英文/.test(r.name))) r.target = "new:english";
+        else {
+          r.target = ownElective(base) ? "new:elective" : "new:free";
+          // 課名相近的（例如「實務專題(上)」和「電機實務專題(上)」）提示使用者確認
+          const near = order.find((id) => catalog[id].kind !== "pe" && !used.has(id) && k.length >= 3 && (catalog[id].aka || [catalog[id].name]).some((n) => {
+            const m = matchName(n);
+            return m.length >= 3 && Math.abs(m.length - k.length) <= 4 && /實習/.test(m) === /實習/.test(k) && (m.includes(k) || k.includes(m));
+          }));
+          if (near) r.hint = near;
+          const sure = r.target === "new:elective" && (D.elective.codePrefixes || []).length;
+          r.check = !base || !!near || (r.target === "new:elective" && !sure);
+          if (r.check && live) r.why = !base ? "沒有課程代碼，請選擇類別" : near ? "課程地圖上沒有同名的課" : "不在課程地圖上，依課碼當成專業選修";
+        }
+      }
+      if (r.unsure) { r.check = true; r.why = r.why || "單獨的字母可能是成績，也可能是通識向度，請確認狀態"; }
+      if (!live) return;
+      // 重修或同一門課出現兩次：只留狀態較前面的一列
+      const key = r.target.startsWith("new:") ? "n:" + (base || k) : r.target;
+      const bag = r.target.startsWith("new:") ? seen : used;
+      const prev = bag.get(key);
+      if (prev) {
+        const lose = RANK[r.status] > RANK[prev.status] ? prev : r;
+        lose.pick = "skip";
+        lose.why = "同一門課已有另一列";
+        if (lose === prev) bag.set(key, r);
+      } else bag.set(key, r);
+    });
+    return out;
+  }
+
+  const CAT_TARGETS = Object.keys(C.customCategories).map((c) => ["new:" + c, `新增到「${C.customCategories[c].label}」`]);
+  function targetName(t) {
+    if (t.startsWith("new:")) return CAT_TARGETS.find((x) => x[0] === t)[1];
+    if (t.startsWith("own:")) { const c = state.custom.find((x) => x.id === t.slice(4)); return c ? `已新增的「${c.name}」（${C.customCategories[c.cat].label}）` : ""; }
+    return `${catalog[t].name}（${kindLabel(catalog[t])}）`;
+  }
+  function targetOptions(cur) {
+    const opt = (v) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(targetName(v))}</option>`;
+    const kinds = {};
+    order.forEach((id) => { const l = kindLabel(catalog[id]); (kinds[l] = kinds[l] || []).push(id); });
+    return `${state.custom.length ? `<optgroup label="已新增的課">${state.custom.map((c) => opt("own:" + c.id)).join("")}</optgroup>` : ""}
+      <optgroup label="新增一門課">${CAT_TARGETS.map((x) => opt(x[0])).join("")}</optgroup>
+      ${Object.entries(kinds).map(([l, ids]) => `<optgroup label="課程地圖：${esc(l)}">${ids.map(opt).join("")}</optgroup>`).join("")}`;
+  }
+  const isGenedRow = (r) => r.target === "new:gened" || (r.target.startsWith("own:") && (state.custom.find((c) => c.id === r.target.slice(4)) || {}).cat === "gened");
+  const currentOf = (t) => (t.startsWith("new:") ? null : entryOf(t.startsWith("own:") ? t.slice(4) : t));
+  // 套用後紀錄會不會變（重貼一次時，已經一樣的不用再看）
+  function changes(r) {
+    const e = currentOf(r.target);
+    return !e || RANK[r.pick] > RANK[e.status] || (!!r.term && r.term !== e.term) || (isGenedRow(r) && !!r.dim && r.dim !== e.dim) || (e.custom && !e.code && !!r.code);
+  }
+
+  function pasteRowHTML(r) {
+    const e = currentOf(r.target);
+    const notes = [];
+    if (r.why) notes.push(esc(r.why));
+    if (r.hint && r.target !== r.hint) notes.push(`是課程地圖的「${esc(catalog[r.hint].name)}」嗎？ <button type="button" class="linkish" data-use-hint="${r.i}">是，改成這門</button>`);
+    if (r.pick !== "skip") {
+      if (e && e.credits !== r.credits) notes.push(`學分不同：成績單 ${fmt(r.credits)}、紀錄 ${fmt(e.credits)}，以紀錄為準`);
+      if (isGenedRow(r) && !r.dim && !(e && e.dim)) notes.push("沒有向度，只算學分");
+      if (!r.term) notes.push("沒有學期");
+    }
+    const sel = (v, l) => `<option value="${v}"${r.pick === v ? " selected" : ""}>${l}</option>`;
+    return `<li class="prow${r.pick === "skip" ? " is-skip" : ""}" data-row="${r.i}">
+      <div class="p-course"><span class="p-name">${esc(r.name)}</span>
+        <span class="p-meta">${[r.term, r.code, `${fmt(r.credits)} 學分`, r.grade && `成績 ${r.grade}`].filter(Boolean).map(esc).join("・")}</span></div>
+      <select data-pick aria-label="${esc(r.name)}的狀態">${sel("done", "已修")}${sel("taking", "修課中")}${sel("skip", "不匯入")}</select>
+      <div class="p-target"><select data-target aria-label="${esc(r.name)}對到的課"><option value="${esc(r.target)}" selected>${esc(targetName(r.target))}</option></select>
+        ${isGenedRow(r) ? `<select data-dim aria-label="${esc(r.name)}的通識向度"><option value="">向度</option>${Object.entries(C.genedDims).map(([k, v]) => `<option value="${k}"${k === (r.dim || (e && e.dim)) ? " selected" : ""}>${k}　${esc(v)}</option>`).join("")}</select>` : ""}</div>
+      ${notes.length ? `<p class="p-note">${notes.join("；")}</p>` : ""}</li>`;
+  }
+  function groupOfRow(r) {
+    if (r.pick === "skip") return "skip";
+    if (r.check && changes(r)) return "check";
+    return changes(r) ? "ok" : "same";
+  }
+  function renderPaste() {
+    const g = { check: [], ok: [], same: [], skip: [] };
+    pasted.forEach((r) => g[r.group].push(r));
+    const block = (k, title, open) => (g[k].length ? `<details${open ? " open" : ""}><summary>${title}<span class="num">${g[k].length} 門</span></summary><ul class="prows">${g[k].map(pasteRowHTML).join("")}</ul></details>` : "");
+    $("#paste-rows").innerHTML =
+      block("check", "請確認", true) + block("ok", "已經對好", !g.check.length) + block("same", "和現有紀錄相同", false) + block("skip", "不匯入", false) +
+      (pasted.unread.length ? `<details><summary>讀不懂的內容<span class="num">${pasted.unread.length} 行</span></summary><ul class="prows">${pasted.unread.slice(0, 30).map((l) => `<li class="p-note">${esc(l.slice(0, 120))}</li>`).join("")}</ul></details>` : "");
+    updatePasteSum();
+  }
+  function updatePasteSum() {
+    const live = pasted.filter((r) => r.pick !== "skip");
+    const of = (st) => live.filter((r) => r.pick === st);
+    const n = live.filter(changes).length;
+    $("#paste-sum").innerHTML = `讀到 <strong>${pasted.length}</strong> 門課：已修 ${of("done").length} 門 ${fmt(sum(of("done")))} 學分，修課中 ${of("taking").length} 門 ${fmt(sum(of("taking")))} 學分。`;
+    $("#btn-paste-apply").textContent = n ? `套用 ${n} 門` : "沒有需要更新的課";
+    $("#btn-paste-apply").disabled = !n;
+  }
+  function pasteStep(two) {
+    $("#paste-step1").hidden = two;
+    $("#paste-step2").hidden = !two;
+    $("#paste-title").textContent = two ? "確認成績單" : "貼上成績單";
+    tdlg.querySelector(".dlg-list-body").scrollTop = 0;
+  }
+  function parsePaste(text) {
+    const warn = $("#paste-warn");
+    warn.textContent = "";
+    const x = TR.parse(text, C.genedDims);
+    if (!x.rows.length) {
+      warn.textContent = text.trim() ? "找不到課程。請確認複製的是「歷年學業成績列表」，而且包含課程代碼、名稱和學分。" : "請先貼上成績單。";
+      return;
+    }
+    pasted = matchRows(x.rows);
+    pasted.unread = x.unread;
+    pasted.forEach((r) => { r.group = groupOfRow(r); });
+    renderPaste();
+    pasteStep(true);
+  }
+
+  $("#btn-paste").addEventListener("click", () => {
+    if (!state.studentId) return openProfiles(true);
+    $("#paste-text").value = "";
+    $("#paste-warn").textContent = "";
+    pasteStep(false);
+    tdlg.showModal();
+    $("#paste-text").focus();
+  });
+  $("#btn-paste-close").addEventListener("click", () => tdlg.close());
+  tdlg.addEventListener("close", () => { pasted = null; $("#paste-text").value = ""; $("#paste-rows").innerHTML = ""; }); // 不留成績
+  $("#btn-paste-back").addEventListener("click", () => pasteStep(false));
+  $("#btn-paste-parse").addEventListener("click", () => parsePaste($("#paste-text").value));
+  // 從網頁複製的內容帶有表格，直接用表格讀，空白欄位才不會錯位
+  $("#paste-text").addEventListener("paste", (ev) => {
+    const html = ev.clipboardData && ev.clipboardData.getData("text/html");
+    const text = html && TR.fromHTML(html);
+    if (!text) return;
+    ev.preventDefault();
+    ev.target.value = text;
+    parsePaste(text);
+  });
+  $("#btn-paste-file").addEventListener("click", () => $("#file-paste").click());
+  $("#file-paste").addEventListener("change", async () => {
+    const file = $("#file-paste").files[0];
+    $("#file-paste").value = "";
+    if (!file) return;
+    if (file.size > 5e6) { $("#paste-warn").textContent = "檔案太大，不像是成績網頁。"; return; }
+    const raw = await file.text();
+    const text = /<\/?[a-z]/i.test(raw) ? TR.fromHTML(raw) : raw;
+    $("#paste-text").value = text;
+    parsePaste(text || "x");
+  });
+  const rowOf = (el) => pasted.find((r) => r.i === +el.closest("[data-row]").dataset.row);
+  const redrawRow = (r, focus) => {
+    const li = $(`#paste-rows [data-row="${r.i}"]`);
+    li.outerHTML = pasteRowHTML(r);
+    if (focus) $(`#paste-rows [data-row="${r.i}"] ${focus}`).focus();
+    updatePasteSum();
+  };
+  // 選項很多（整張課程地圖），點到才填
+  const fillTargets = (ev) => {
+    const s = ev.target.closest("[data-target]");
+    if (s && s.options.length === 1) s.innerHTML = targetOptions(rowOf(s).target);
+  };
+  $("#paste-rows").addEventListener("pointerdown", fillTargets);
+  $("#paste-rows").addEventListener("focusin", fillTargets);
+  $("#paste-rows").addEventListener("change", (ev) => {
+    const r = rowOf(ev.target);
+    if (ev.target.matches("[data-pick]")) { r.pick = ev.target.value; redrawRow(r, "[data-pick]"); }
+    else if (ev.target.matches("[data-target]")) { r.target = ev.target.value; redrawRow(r, "[data-target]"); }
+    else if (ev.target.matches("[data-dim]")) { r.dim = ev.target.value; redrawRow(r, "[data-dim]"); }
+  });
+  $("#paste-rows").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-use-hint]");
+    if (!b) return;
+    const r = rowOf(b);
+    r.target = r.hint;
+    redrawRow(r, "[data-target]");
+  });
+
+  $("#btn-paste-apply").addEventListener("click", () => {
+    const live = pasted.filter((r) => r.pick !== "skip");
+    const dupes = live.filter((r, i) => !r.target.startsWith("new:") && live.findIndex((x) => x.target === r.target) !== i);
+    if (dupes.length && !confirm(`有 ${dupes.length} 門課和其他列對到同一門：${dupes.map((r) => r.name).join("、")}。\n同一門只會記一次，確定套用？`)) return;
+    const before = { sid: state.studentId, json: JSON.stringify(state) };
+    let n = 0;
+    live.forEach((r) => {
+      if (!changes(r)) return;
+      n++;
+      const e = currentOf(r.target);
+      // 已經是已修的不會被改回修課中
+      const status = e && RANK[e.status] > RANK[r.pick] ? e.status : r.pick;
+      const term = r.term || (e ? e.term : "");
+      if (e && !e.custom) { state.records[r.target] = { status, term }; return; }
+      if (e) {
+        const c = state.custom.find((x) => x.id === e.id);
+        Object.assign(c, { status, term, code: c.code || TR.baseCode(r.code) });
+        if (c.cat === "gened" && r.dim) c.dim = r.dim;
+        return;
+      }
+      const cat = r.target.slice(4);
+      const c = { id: newId(), cat, name: r.name.slice(0, 60), credits: r.credits, code: TR.baseCode(r.code), dim: cat === "gened" ? r.dim : "", status, term };
+      state.custom.push(c);
+      if (cat === "elective" && term) { // 放到修課的學年
+        const y = parseInt(term, 10) - state.settings.admissionYear + 1;
+        if (y >= 1 && y <= 4) moveElective(c.id, String(y));
+      }
+    });
+    tdlg.close();
+    save();
+    undoPaste = before;
+    const box = $("#term-ask");
+    clearTimeout(termAskTimer);
+    box.innerHTML = `<span class="ta-text">已從成績單更新 ${n} 門課</span><span class="ta-btns"><button type="button" class="btn btn-sm" data-undo-paste>復原</button></span>`;
+    box.dataset.mode = "undo";
+    box.hidden = false;
+    termAskTimer = setTimeout(hideTermAsk, 60000);
+    window.scrollTo(0, 0);
+  });
+
   // ---------------------------------------------------------------- 總覽數字 → 課程清單
   const ldlg = $("#dlg-list");
   const FIG_TITLE = { done: "已修", taking: "修課中", planned: "計劃中" };
@@ -1963,7 +2239,7 @@
     if (!Array.isArray(list)) return;
     profiles = validProfiles(list);
     const switchTo = (sid) => {
-      [dlg, sdlg, ldlg, pdlg].forEach((x) => { if (x.open) x.close(); });
+      [dlg, sdlg, ldlg, pdlg, tdlg].forEach((x) => { if (x.open) x.close(); });
       openProfile(sid);
     };
     const cur = readStore(CURRENT_KEY);
@@ -1975,7 +2251,7 @@
     } else if (!profileOf(state.studentId)) { // 在別的分頁刪除或改了學號
       if (fallback) switchTo(fallback);
       else {
-        [dlg, sdlg, ldlg].forEach((x) => { if (x.open) x.close(); });
+        [dlg, sdlg, ldlg, tdlg].forEach((x) => { if (x.open) x.close(); });
         state = defaultState();
         state.settings.theme = readTheme() || "auto";
         render();
@@ -1992,6 +2268,8 @@
       }
       endDrag(false);
       openProfile(state.studentId);
+      undoPaste = null; // 別的分頁有新內容，不能再整份復原
+      hideTermAsk();
     }
     render();
     if (pdlg.open) renderProfileList();
