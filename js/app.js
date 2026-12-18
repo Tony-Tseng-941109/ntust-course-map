@@ -31,7 +31,7 @@
   let catalog;      // id → 課程（含 kind）
   let order;        // 課程目錄的順序
   let groupOf;      // 選組 id → 選組
-  let CORE_TARGET, PRO_TARGET;
+  let CORE_TARGET;
 
   function useDept(id) {
     D = DEPTS[id];
@@ -57,7 +57,6 @@
       reg({ id: "pe" + k, name: `體育（第 ${k} 學期）`, credits: 0, sem: PE_SEMS[k - 1] }, "pe");
     }
     CORE_TARGET = order.filter((i) => catalog[i].kind === "core").reduce((s, i) => s + catalog[i].credits, 0);
-    PRO_TARGET = CORE_TARGET + D.required.groups.reduce((s, g) => s + g.need * g.items[0].credits, 0);
   }
   const hasGroups = () => D.required.groups.length > 0;
   const bindGroups = () => D.required.groups.filter((g) => g.bindTo);
@@ -402,8 +401,17 @@
       });
       G[g.id].sel.sort(byRank);
       const sel = G[g.id].sel;
-      G[g.id].counted = sel.filter((e) => boundTargets.has(e.id))
-        .concat(sel.filter((e) => !boundTargets.has(e.id))).slice(0, g.need);
+      if (g.paths) {
+        const ids = pathOf(g).ids;
+        G[g.id].counted = sel.filter((e) => ids.includes(e.id));
+      } else if (g.needCredits) {
+        // 學分夠了就停，後面多修的算 overflow
+        let got = 0;
+        G[g.id].counted = sel.filter((e) => { if (got >= g.needCredits) return false; got += e.credits; return true; });
+      } else {
+        G[g.id].counted = sel.filter((e) => boundTargets.has(e.id))
+          .concat(sel.filter((e) => !boundTargets.has(e.id))).slice(0, g.need);
+      }
     });
 
     // 選組多修的課：預設算專業選修（設定可改成只算總學分）
@@ -426,12 +434,14 @@
     });
     const overflowCredits = sum(overflow);
     const toElective = state.settings.overflow === "elective";
-    const groupGot = D.required.groups.reduce((s, g) => s + sum(G[g.id].counted), 0);
+    const groupGot = D.required.groups.reduce((s, g) => s + groupState(g, { G }).pro, 0);
     const proGot = coreGot + groupGot;
 
     // 專業選修
     const elec = S.filter((e) => e.kind === "elective");
     const elecGot = sum(elec) + (toElective ? overflowCredits : 0);
+    // 自由選修（科系有訂最低學分時）：其他選修，加上超過門檻的專業選修
+    const freeGot = sum(of("free")) + Math.max(0, elecGot - D.elective.credits) + (toElective ? 0 : overflowCredits);
 
     // 國文
     const zhRead = of("zhRead");
@@ -451,15 +461,38 @@
     const total = sum(S);
     return {
       S, ids, role, match, matchT, G, coreGot, coreMissing, bandGot, overflow, overflowCredits, proGot,
-      elecGot, elec, zhReadCounted, zhWrite, zhGot, enGot, genedGot, dims, socialGot, peGot, engTest, total,
+      elecGot, freeGot, elec, zhReadCounted, zhWrite, zhGot, enGot, genedGot, dims, socialGot, peGot, engTest, total,
     };
   }
+
+  // 選組的進度：need 門／needCredits 學分／paths（整組擇一）；proNeed 是這組要算進專業必修的學分，pro 是已算進去的
+  function groupState(g, r) {
+    const c = r.G[g.id].counted;
+    if (g.needCredits) {
+      const got = Math.min(sum(c), g.needCredits);
+      return { got, need: g.needCredits, unit: "學分", pro: got, proNeed: g.needCredits };
+    }
+    if (g.paths) {
+      const ids = pathOf(g).ids;
+      return { got: c.length, need: ids.length, unit: "門", pro: sum(c), proNeed: sum(ids.map((i) => catalog[i])) };
+    }
+    return { got: c.length, need: g.need, unit: "門", pro: sum(c), proNeed: g.need * g.items[0].credits };
+  }
+  // paths 的組採用哪一條：已選學分最多的，同分取已修較多的，都沒選取第一條
+  function pathOf(g) {
+    const score = (x) => x.ids.reduce((s, i) => {
+      const e = entryOf(i);
+      return s + (e.status === "none" ? 0 : e.credits * 10 + RANK[e.status]);
+    }, 0);
+    return g.paths.reduce((best, x) => (score(x) > score(best) ? x : best));
+  }
+  const proTarget = () => CORE_TARGET + D.required.groups.reduce((s, g) => s + groupState(g, R[2]).proNeed, 0);
 
   function requirements(R) {
     const v = (f) => R.map(f);
     const rows = [
       { key: "total", name: "畢業總學分", unit: "學分", target: D.totalCredits, vals: v((r) => r.total) },
-      { key: "pro", name: "專業必修", unit: "學分", target: PRO_TARGET, vals: v((r) => r.proGot) },
+      { key: "pro", name: "專業必修", unit: "學分", target: proTarget(), vals: v((r) => r.proGot) },
     ];
     const band = D.required.band;
     if (hasGroups() || band) {
@@ -468,12 +501,13 @@
         vals: v((r) => r.coreGot - r.bandGot), sub: true });
       if (band) rows.push({ key: "band", name: band.title, unit: "學分", target: bandTarget, vals: v((r) => r.bandGot), sub: true });
       D.required.groups.forEach((g) => rows.push({
-        key: "g_" + g.id, name: g.name + (g.bindTo ? "（已綁定）" : ""), unit: "門", target: g.need,
-        vals: v((r) => r.G[g.id].counted.length), sub: true,
+        key: "g_" + g.id, name: g.name + (g.bindTo ? "（已綁定）" : "") + (g.paths && R[2].G[g.id].sel.length ? `（${pathOf(g).name}）` : ""),
+        unit: groupState(g, R[2]).unit, target: groupState(g, R[2]).need, vals: v((r) => groupState(g, r).got), sub: true,
       }));
     }
+    if (D.elective.credits) rows.push({ key: "elec", name: "專業選修", unit: "學分", target: D.elective.credits, vals: v((r) => r.elecGot) });
+    if (D.free) rows.push({ key: "free", name: "自由選修", unit: "學分", target: D.free.credits, vals: v((r) => r.freeGot) });
     rows.push(
-      { key: "elec", name: "專業選修", unit: "學分", target: D.elective.credits, vals: v((r) => r.elecGot) },
       { key: "zh", name: "國文", unit: "學分", target: C.chineseCredits, vals: v((r) => r.zhGot) },
       { key: "en", name: "英文", unit: "學分", target: C.englishCredits, vals: v((r) => r.enGot) },
       { key: "entest", name: "校定英文能力檢測", unit: "次", target: 1, vals: v((r) => (r.engTest ? 1 : 0)) },
@@ -570,7 +604,7 @@
   // 頁首的學號：點一下可以切換或建立其他學號的紀錄
   function renderSid() {
     $("#sid").innerHTML = state.studentId
-      ? `<button type="button" class="sid-show" data-profile title="切換或建立修課紀錄"><span class="sid-label">學號</span><span class="num">${esc(state.studentId)}</span><span class="sid-dept">${esc(D.name)}</span><span class="sid-hint">切換／新增</span></button>`
+      ? `<button type="button" class="sid-show" data-profile title="切換或建立修課紀錄"><span class="sid-label">學號</span><span class="num">${esc(state.studentId)}</span><span class="sid-dept">${esc(D.short)}</span><span class="sid-hint">切換／新增</span></button>`
       : `<button type="button" class="sid-show is-empty" data-profile><span class="sid-label">學號</span>尚未建立紀錄，按這裡建立</button>`;
   }
   $("#sid").addEventListener("click", (ev) => { if (ev.target.closest("[data-profile]")) openProfiles(); });
@@ -610,7 +644,8 @@
     renderProfileList();
     const f = pform.elements;
     f.sid.value = "";
-    f.dept.innerHTML = Object.values(DEPTS).map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+    const cols = C.colleges.map((c) => [c, Object.values(DEPTS).filter((x) => x.college === c)]).filter(([, l]) => l.length);
+    f.dept.innerHTML = cols.map(([c, l]) => `<optgroup label="${esc(c)}">${l.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</optgroup>`).join("");
     f.dept.value = D.id;
     $("#profile-warn").textContent = "";
     updateAdopt();
@@ -777,9 +812,22 @@
     }
     let groupNeedCred = 0;
     D.required.groups.forEach((g) => {
-      const need = g.need - P.G[g.id].counted.length;
+      const st = groupState(g, P);
+      const need = st.need - st.got;
       if (need <= 0) return;
-      groupNeedCred += need * g.items[0].credits;
+      groupNeedCred += st.proNeed - st.pro;
+      if (g.paths) {
+        const none = !P.G[g.id].sel.length;
+        const left = (x) => x.ids.filter((i) => !P.ids.has(i)).map((i) => `${esc(catalog[i].name)}（${fmt(catalog[i].credits)} 學分）`).join("、");
+        const use = none ? g.paths : [pathOf(g)];
+        add(g.name, `${need} 門`, `<p>${none ? "下列擇一組修完。" : `目前採用「${esc(use[0].name)}」，還要修：`}</p><ul>${use.map((x) => `<li>${none ? esc(x.name) + "：" : ""}${left(x)}</li>`).join("")}</ul>`);
+        return;
+      }
+      if (g.needCredits) {
+        const opts = g.items.filter((l) => !P.ids.has(l.id)).map((l) => catalog[l.id]);
+        add(g.name, `${fmt(need)} 學分`, `<p>${g.hint ? esc(g.hint) + "。" : ""}</p>${list(opts, (e) => `${esc(e.name)}<span class="meta">${fmt(e.credits)} 學分</span>`)}`);
+        return;
+      }
       if (!g.bindTo) {
         const opts = g.items.filter((l) => !P.ids.has(l.id)).map((l) => catalog[l.id]);
         add(g.name, `${need} 門`, `<p>從下列擇 ${need} 門。${g.hint ? esc(g.hint) : ""}</p>${list(opts)}`);
@@ -805,8 +853,10 @@
       D.elective.years.forEach((y) => y.items.forEach((i) => { if (!P.ids.has(i.id)) opts.push(catalog[i.id]); }));
       const pre = D.elective.codePrefixes || [];
       add("專業選修", `${fmt(elecNeed)} 學分`,
-        `<p>課程地圖建議課（${pre.length ? `清單外的 ${pre.join("/")} 課碼課程也算` : "清單外的系上選修也算，可以自行新增"}）：</p>${list(opts, (e) => `${esc(e.name)}<span class="meta">${fmt(e.credits)} 學分</span>`)}`);
+        opts.length === 0 ? `<p>課程地圖沒有列建議課，${pre.length ? `${pre.join("/")} 課碼的課` : "系上選修"}修了請在課程地圖的「專業選修」新增。</p>` : `<p>課程地圖建議課（${pre.length ? `清單外的 ${pre.join("/")} 課碼課程也算` : "清單外的系上選修也算，可以自行新增"}）：</p>${list(opts, (e) => `${esc(e.name)}<span class="meta">${fmt(e.credits)} 學分</span>`)}`);
     }
+    const freeNeed = D.free ? D.free.credits - P.freeGot : 0;
+    if (freeNeed > 0) add("自由選修", `${fmt(freeNeed)} 學分`, `<p>${esc(D.free.note)}。超過門檻的專業選修也算在內，其餘請在「其他選修」新增。</p>`);
     const zhNeed = C.chineseCredits - P.zhGot;
     if (zhNeed > 0) {
       const miss = [];
@@ -829,7 +879,7 @@
 
     const totalNeed = D.totalCredits - P.total;
     if (totalNeed > 0) {
-      const credNeed = sum(P.coreMissing) + groupNeedCred + Math.max(0, elecNeed) + Math.max(0, zhNeed) +
+      const credNeed = sum(P.coreMissing) + groupNeedCred + Math.max(0, elecNeed) + Math.max(0, freeNeed) + Math.max(0, zhNeed) +
         Math.max(0, C.englishCredits - P.enGot) + Math.max(0, gNeed) + Math.max(0, C.socialCredits - P.socialGot);
       const free = Math.max(0, totalNeed - credNeed);
       add("畢業總學分", `${fmt(totalNeed)} 學分`,
@@ -885,7 +935,8 @@
     const out = [];
 
     // 專業必修
-    const groupHTML = (g) => `<p class="sub-head"><span>${esc(g.short || g.name)}</span><span class="num">${d.G[g.id].counted.length} / ${g.need}</span></p>${courses(g.items.map((i) => i.id))}`;
+    const gNum = (g) => { const x = groupState(g, d); return `<span class="num">${fmt(x.got)} / ${fmt(groupState(g, P).need)}${x.unit === "學分" ? " 學分" : ""}</span>`; };
+    const groupHTML = (g) => `<p class="sub-head"><span>${esc(g.short || g.name)}</span>${gNum(g)}</p>${courses(g.items.map((i) => i.id))}`;
     const yearCols = D.required.years.map((y) => {
       let html = `<div class="year-col"><h4>${YEAR_NAME[y.year]}</h4>${courses(y.items.map((i) => i.id))}`;
       D.required.groups.filter((g) => g.year === y.year).forEach((g) => (html += groupHTML(g)));
@@ -902,11 +953,11 @@
     const pairGroups = D.required.groups.filter((g) => !g.year && !g.wide);
     const wideGroups = D.required.groups.filter((g) => !g.year && g.wide);
     out.push(`<div class="block">
-      <div class="block-head"><h3>專業必修</h3>${tally(d.proGot, PRO_TARGET, "學分")}
+      <div class="block-head"><h3>專業必修</h3>${tally(d.proGot, proTarget(), "學分")}
         <span class="rule-note">已修學分；${esc(D.required.note)}</span></div>
       <div class="years">${yearCols}</div>${band}
       ${pairGroups.length ? `<div class="pair">${pairGroups.map((g) => `<div>${groupHTML(g)}</div>`).join("")}</div>` : ""}
-      ${wideGroups.map((g) => `<div class="group-wide"><p class="sub-head"><span>${esc(g.name)}${g.hint ? `<span class="zone-note">${esc(g.hint)}</span>` : ""}</span><span class="num">${d.G[g.id].counted.length} / ${g.need}</span></p>
+      ${wideGroups.map((g) => `<div class="group-wide"><p class="sub-head"><span>${esc(g.name)}${g.hint ? `<span class="zone-note">${esc(g.hint)}</span>` : ""}</span>${gNum(g)}</p>
         <div class="cols-3">${courses(g.items.map((i) => i.id))}</div></div>`).join("")}</div>`);
 
 
@@ -920,7 +971,7 @@
         <h4 class="zone-head"><span>${ZONE_NAME[z]}</span>${zoneCred(z) ? `<span class="num">${fmt(zoneCred(z))} 學分</span>` : ""}</h4>
         <div class="dz-list" data-zone="${z}">${dz(z)}</div></div>`).join("");
     out.push(`<div class="block">
-      <div class="block-head"><h3>專業選修</h3>${tally(d.elecGot, D.elective.credits, "學分")}
+      <div class="block-head"><h3>專業選修</h3>${(D.elective.credits ? tally(d.elecGot, D.elective.credits, "學分") : `<span class="tally">${fmt(d.elecGot)} <span class="of">學分</span></span>`)}
         <span class="rule-note">${esc(D.elective.note)}${ov}。方塊可以拖到其他學年（手機請長按後拖曳）</span></div>
       <div class="years">${elecCols}</div>
       <p class="sub-head zone-sub"><span>${ZONE_NAME[0]}</span><span class="zone-note">新增的課會先放這裡，再拖到修課的學年</span></p>
@@ -970,7 +1021,7 @@
     // 其他選修
     out.push(`<div class="block">
       <div class="block-head"><h3>其他選修</h3><span class="tally">${fmt(sum(d.S.filter((e) => e.kind === "free")))} <span class="of">學分</span></span>
-        <span class="rule-note">外系、學程或其他不屬於上面類別的課，只算畢業總學分</span></div>
+        <span class="rule-note">外系、學程或其他不屬於上面類別的課，${D.free ? `算自由選修（至少 ${D.free.credits} 學分，超過門檻的專業選修也算）` : "只算畢業總學分"}</span></div>
       <div class="cols-3">${courses(customOf("free"))}</div>${addBtn("free")}</div>`);
 
     $("#map").innerHTML = out.join("");
@@ -1002,11 +1053,11 @@
   // 主系課程（含自行新增的）依課名索引；同名多門時取狀態最前面的
   function mainNameMap() {
     const m = new Map();
-    allEntries().forEach((e) => {
-      const k = normName(e.name);
+    allEntries().forEach((e) => (e.aka || [e.name]).forEach((n) => {
+      const k = normName(n);
       const cur = m.get(k);
       if (!cur || RANK[e.status] > RANK[cur.status]) m.set(k, e);
-    });
+    }));
     return m;
   }
   // shareOnly（例如 115 電子輔系、雙主修）：只有 share 的課能沿用（兼充）主系的課，

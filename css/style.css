@@ -530,3 +530,4 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 .course.is-blocked { opacity: .62; background: var(--paper-2); }
 .course.is-blocked .mark { cursor: default; }
 .cnote { color: var(--ink-3); }
+.sid-show .sid-label, .sid-show .sid-hint, .sid-show .sid-dept { white-space: nowrap; }

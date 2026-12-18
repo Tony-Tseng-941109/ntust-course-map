@@ -11,6 +11,7 @@ window.DEPARTMENTS.arch = {
   id: "arch",
   name: "建築系",
   short: "建築系",
+  college: "設計學院",
   basis: "建築系課程地圖",
   totalCredits: 133,
 

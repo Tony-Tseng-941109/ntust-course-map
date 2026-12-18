@@ -11,6 +11,11 @@
  *   required.overflowNote（選用）設定裡「選組多修的課」那一項的說明
  *                    bindTo：這組的每門課要一對一綁定 bindTo 那組裡已選的一門（課程的 bind 列出可綁哪些）
  *                    選組多修的課，依設定算專業選修或只算總學分
+ *                    need 以外的寫法：needCredits: n（組內至少 n 學分，課程學分可以不同）；
+ *                    paths: [{ name, ids }]（幾條路線擇一，整條修完才算，例如依入學背景或「專題／校外實習擇一」）
+ *   free             （選用）自由選修最低學分 { credits, note }：其他選修＋超過門檻的專業選修
+ *   college          科系選單的分組，見 common.js 的 colleges
+ *   課程的 aka（選用）「A 或 B」合併成一門時列出各課名，給雙主修／輔系比對用
  *   elective         專業選修；codePrefixes 有填時，自行新增的課會檢查課碼開頭
  *   課程的 note（選用）顯示在方塊上的補充說明，例如領域、學程分類
  */
@@ -18,6 +23,7 @@ window.DEPARTMENTS.ee = {
   id: "ee",
   name: "電機工程系",
   short: "電機系",
+  college: "電資學院",
   basis: "電機工程系 113 學年度入學的課程地圖與學生必修課程查詢頁",
   totalCredits: 133,
 

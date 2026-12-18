@@ -14,6 +14,7 @@ window.DEPARTMENTS.me = {
   id: "me",
   name: "機械工程系",
   short: "機械系",
+  college: "工程學院",
   basis: "機械工程系課程地圖",
   totalCredits: 133,
 

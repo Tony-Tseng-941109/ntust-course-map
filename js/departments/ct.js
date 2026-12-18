@@ -17,6 +17,7 @@ window.DEPARTMENTS.ct = {
   id: "ct",
   name: "營建工程系",
   short: "營建系",
+  college: "工程學院",
   basis: "營建工程系課程地圖（114 學年度起適用）",
   totalCredits: 134,
 

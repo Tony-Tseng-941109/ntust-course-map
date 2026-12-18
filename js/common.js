@@ -23,6 +23,9 @@ window.NTUST_COMMON = {
   peTimes: 6,
   socialCredits: 1,
 
+  // 科系選單的分組順序，科系規則檔的 college 要是其中之一
+  colleges: ["工程學院", "電資學院", "管理學院", "設計學院", "人文社會學院", "學位學程"],
+
   // 使用者可自行新增課程的類別
   customCategories: {
     english: { label: "英文", hint: "語言中心英文課程" },
