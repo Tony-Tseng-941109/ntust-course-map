@@ -1314,10 +1314,11 @@
   }
 
   // 只屬於雙主修／輔系的課（沒有對應的主系課程），給「依學期」用
-  function minorOnlyEntries(unplanned) {
+  // unplanned：改列還沒修的；skip：不看的雙主修／輔系（p => 布林）
+  function minorOnlyEntries(unplanned, skip) {
     const nm = mainNameMap();
     const out = new Map();
-    programs().forEach((p) => programItems(p, nm).forEach((list) => list.forEach((it) => {
+    programs().filter((p) => !skip || !skip(p)).forEach((p) => programItems(p, nm).forEach((list) => list.forEach((it) => {
       if (!it.linked && !it.blocked && (it.status === "none") === !!unplanned && !out.has(it.key)) {
         out.set(it.key, { id: "m:" + it.key, name: it.name, credits: it.credits, status: it.status, term: it.term, kind: "minor", prog: p.label, progName: p.def.name });
       }
@@ -1462,7 +1463,19 @@
 
   const termEntries = () => allEntries().concat(minorOnlyEntries()).filter((e) => e.status !== "none");
   // 還沒排的課（未修），拖到學期卡片就排進去
-  const poolEntries = () => allEntries().filter((e) => e.status === "none").concat(minorOnlyEntries(true));
+  const unplannedEntries = () => allEntries().filter((e) => e.status === "none").concat(minorOnlyEntries(true));
+  // 已經修夠（含計劃中）的類別不列，和「還缺什麼」一致：國文閱讀四選一、選組、已達成的雙主修／輔系。
+  // 專業選修一律列出，多修的仍算畢業總學分
+  function poolEntries() {
+    const P = R[2];
+    const met = (g) => { const s = groupState(g, P); return s.got >= s.need; };
+    // 這組夠了，但還有別組要靠它（實習要綁的正課、多修會轉過去的組）時仍然要列
+    const done = new Set(D.required.groups.filter((g) => met(g) && (!g.overflowTo || met(groupOf[g.overflowTo])) &&
+      D.required.groups.every((x) => x.bindTo !== g.id || met(x))).map((g) => g.id));
+    const progDone = (p) => MR.some((m) => m[2].type === p.type && m[2].id === p.id && m[2].ok);
+    return allEntries().filter((e) => e.status === "none" && !(e.kind === "zhRead" && P.zhReadCounted.length) && !(e.kind === "group" && done.has(e.group)))
+      .concat(minorOnlyEntries(true, progDone));
+  }
   let poolKind = ""; // 目前看的分類
   const poolLabel = (e) => (e.progName ? `${e.prog}：${e.progName}` : kindLabel(e));
   // 點課名開編輯視窗用的屬性，交給共用的點擊處理
@@ -1480,10 +1493,10 @@
       return `<li><button type="button" class="ptile" data-tdrag="${esc(e.id)}" ${editAttr(e)}><span class="pt-name">${esc(e.name)}</span>
         <span class="pt-meta">${fmt(e.credits)} 學分${sug.length ? `・建議 ${sug.map((t) => esc(termLabel(t))).join("、")}` : ""}</span></button></li>`;
     }).join("");
-    $("#pool").innerHTML = `<div class="pool-head"><h3>還沒排的課</h3><span class="small muted">拖到下面的學期就排進去；計劃中的課拖回這裡會取消（手機請長按再拖）</span></div>` +
+    $("#pool").innerHTML = `<div class="pool-head"><h3>還沒排的課</h3><span class="small muted">拖到下面的學期就排進去；計劃中的課拖回這裡會取消（手機請長按再拖）。已經修夠的類別不列，想多修請到課程地圖點課名</span></div>` +
       (groups.size ? `<div class="pool-tabs" role="group" aria-label="課程分類">${[...groups].map(([k, l]) =>
         `<button type="button" class="pool-tab" data-pool="${esc(k)}" aria-pressed="${k === poolKind}">${esc(k)} <span class="num">${l.length}</span></button>`).join("")}</div>
-      <ul class="pool-list" id="pool-list" data-kind="${esc(poolKind)}">${tiles}</ul>` : `<p class="muted small">課程地圖上的課都排好了。</p>`);
+      <ul class="pool-list" id="pool-list" data-kind="${esc(poolKind)}">${tiles}</ul>` : `<p class="muted small">課程地圖上需要的課都排好了。</p>`);
     if (top) $("#pool-list").scrollTop = top;
     const tabs = $("#pool .pool-tabs");
     if (tabs) { // 手機上分類列是橫向捲動的：留在原位，並確保看得到目前的分類
@@ -1511,7 +1524,7 @@
     else if (next.status === "none" && !next.term) delete store[key || e.id];
     else store[key || e.id] = next;
   }
-  const planEntry = (id) => termEntries().concat(poolEntries()).find((e) => e.id === id);
+  const planEntry = (id) => termEntries().concat(unplannedEntries()).find((e) => e.id === id);
   // 可以放的地方：其他學期；計劃中的課也可以放回「還沒排的課」
   const canDrop = (e, to) => (to === "pool" ? e.status === "planned" : e.status === "none" || (e.term || "") !== to);
   function dropOnTerm(id, to) {
