@@ -61,7 +61,7 @@
   }
   const hasGroups = () => D.required.groups.length > 0;
   const bindGroups = () => D.required.groups.filter((g) => g.bindTo);
-  const kindLabel = (e) => (e.kind === "group" ? groupOf[e.group].name : e.kind === "minor" ? "輔系" : KIND_LABEL[e.kind]);
+  const kindLabel = (e) => (e.kind === "group" ? groupOf[e.group].name : e.kind === "minor" ? e.prog || "輔系" : KIND_LABEL[e.kind]);
 
   // ---------------------------------------------------------------- 狀態
   const ELECTIVE_ZONES = ["1", "2", "3", "4", "0"];
@@ -72,7 +72,7 @@
       app: APP_ID, version: 2, dept: D.id,
       studentId: "",
       settings: { admissionYear: 113, overflow: "elective", theme: "auto" },
-      records: {}, custom: [], electiveLayout: null, minors: [], minorRecords: {}, updatedAt: null, exportedAt: null,
+      records: {}, custom: [], electiveLayout: null, double: "", minors: [], minorRecords: {}, updatedAt: null, exportedAt: null,
     };
   }
 
@@ -120,9 +120,11 @@
       }
       s.electiveLayout = lay;
     }
-    // 輔系：最多兩個，不能是主系；只有輔系才有的課的修課狀態
+    // 雙主修最多一個、輔系最多兩個，都不能是主系，同一個系不能同時是雙主修和輔系；
+    // 只有雙主修／輔系才有的課的修課狀態記在 minorRecords
+    if (typeof raw.double === "string" && raw.double !== D.id) s.double = raw.double.slice(0, 20);
     if (Array.isArray(raw.minors)) {
-      s.minors = [...new Set(raw.minors.filter((x) => typeof x === "string" && x !== D.id))].slice(0, 2);
+      s.minors = [...new Set(raw.minors.filter((x) => typeof x === "string" && x !== D.id && x !== s.double))].slice(0, 2);
     }
     const mrec = raw.minorRecords && typeof raw.minorRecords === "object" ? raw.minorRecords : {};
     for (const [k, r] of Object.entries(mrec)) {
@@ -974,15 +976,28 @@
     $("#map").innerHTML = out.join("");
   }
 
-  // ---------------------------------------------------------------- 輔系
-  // 規則在 js/minors/<入學學年>.js。輔系的課和主系同名時，直接沿用主系的勾選狀態（同一門課）；
-  // 只有輔系才有的課另外記在 state.minorRecords（以正規化的課名為鍵，兩個輔系同名的課共用），不算進主系畢業學分。
+  // ---------------------------------------------------------------- 雙主修與輔系
+  // 規則在 js/doubles/<入學學年>.js 和 js/minors/<入學學年>.js，寫法相同。課和主系同名時，直接沿用主系的勾選狀態（同一門課）；
+  // 只有雙主修／輔系才有的課另外記在 state.minorRecords（以正規化的課名為鍵，同名的課共用），不算進主系畢業學分。
   const MINOR_MAX = 2;
   const normName = (s) => String(s).replace(/[\s＊*]/g, "").replace(/（/g, "(").replace(/）/g, ")");
   const minorRules = () => (window.MINORS || {})[state.settings.admissionYear] || null;
+  const doubleRules = () => (window.DOUBLES || {})[state.settings.admissionYear] || null;
   const minorDef = (id) => { const r = minorRules(); return r && r.list[id]; };
-  const minorYears = () => Object.keys(window.MINORS || {}).sort();
-  const activeMinors = () => state.minors.filter((id) => id !== D.id && minorDef(id));
+  const doubleDef = (id) => { const r = doubleRules(); return r && r.list[id]; };
+  const ruleYears = (o) => Object.keys(o || {}).filter((k) => /^\d+$/.test(k)).sort();
+  const minorYears = () => ruleYears(window.MINORS);
+  const doubleYears = () => ruleYears(window.DOUBLES);
+  const activeMinors = () => state.minors.filter((id) => id !== D.id && id !== state.double && minorDef(id));
+  // 雙主修在前、輔系在後
+  function programs() {
+    const out = [];
+    if (state.double && state.double !== D.id && doubleDef(state.double)) {
+      out.push({ type: "double", label: "雙主修", id: state.double, def: doubleDef(state.double) });
+    }
+    activeMinors().forEach((id) => out.push({ type: "minor", label: "輔系", id, def: minorDef(id) }));
+    return out;
+  }
 
   // 主系課程（含自行新增的）依課名索引；同名多門時取狀態最前面的
   function mainNameMap() {
@@ -994,11 +1009,12 @@
     });
     return m;
   }
-  // shareOnly 的輔系（例如 115 電子輔系）：只有 share 的課能沿用（兼充）主系的課，
-  // 其他和主系同名的課標成「不得兼充」，不算進輔系
+  // shareOnly（例如 115 電子輔系、雙主修）：只有 share 的課能沿用（兼充）主系的課，
+  // 其他和主系同名的課標成「不得兼充」，不算進去
   function minorItem(item, nm, def) {
     const key = normName(item.names[0]);
-    const base = { key, name: item.names.join(" 或 "), credits: item.credits, domain: item.domain || "", share: !!item.share };
+    const base = { key, names: item.names, name: item.names.join(" 或 "), credits: item.credits, domain: item.domain || "",
+      share: !!item.share, lab: !!item.lab, pair: item.pair || null };
     for (const n of item.names) {
       const e = nm.get(normName(n));
       if (!e) continue;
@@ -1012,36 +1028,62 @@
     return Object.assign(base, { status: "none", term: "" });
   }
 
+  // 實習綁正課（一門正課只能綁一門實習）：二分圖匹配，回傳綁到正課的實習
+  function bindLabs(labs, lecs) {
+    const owner = new Map();
+    const can = (lab, lec) => (lab.pair || []).some((n) => lec.names.some((x) => normName(x) === normName(n)));
+    const assign = (lab, seen) => {
+      for (const lec of lecs) {
+        if (seen.has(lec.key) || !can(lab, lec)) continue;
+        seen.add(lec.key);
+        const cur = owner.get(lec.key);
+        if (!cur || assign(cur, seen)) { owner.set(lec.key, lab); return true; }
+      }
+      return false;
+    };
+    labs.forEach((l) => assign(l, new Set()));
+    return new Set(owner.values());
+  }
+
   // th 同主系：3 只算已修、2 加修課中、1 加計劃中
-  function computeMinor(id, th, nm) {
-    const def = minorDef(id);
+  function computeMinor(p, th, nm) {
+    const def = p.def;
     const taken = (it) => RANK[it.status] >= th && RANK[it.status] > 0;
     const seen = new Set();
+    const byId = {};
     let total = 0;
     const groups = def.groups.map((g) => {
       const items = g.items.map((i) => minorItem(i, nm, def));
-      const t = items.filter(taken);
-      t.forEach((it) => { if (!seen.has(it.key)) { seen.add(it.key); total += it.credits; } });
-      let got, need, unit, ok, domains = 0;
+      let t = items.filter(taken);
+      if (g.bindTo && byId[g.bindTo]) {
+        const ok = bindLabs(t, byId[g.bindTo].taken);
+        t.forEach((it) => { if (!ok.has(it)) it.unbound = true; });
+        t = t.filter((it) => ok.has(it));
+      }
+      if (!g.extra) t.forEach((it) => { if (!seen.has(it.key)) { seen.add(it.key); total += it.credits; } });
+      let got, need, unit, ok, domains = 0, labs = 0;
       if (g.all) { got = t.length; need = items.length; unit = "門"; ok = got >= need; }
       else if (g.needCredits) {
         got = sum(t); need = g.needCredits; unit = "學分";
         domains = new Set(t.map((it) => it.domain)).size;
-        ok = got >= need && domains >= (g.minDomains || 0);
+        labs = t.filter((it) => it.lab).length;
+        ok = got >= need && domains >= (g.minDomains || 0) && labs >= (g.minLabs || 0);
       } else { got = t.length; need = g.need; unit = "門"; ok = got >= need; }
-      return { g, items, taken: t, got, need, unit, ok, domains };
+      const r = { g, items, taken: t, got, need, unit, ok, domains, labs };
+      if (g.id) byId[g.id] = r;
+      return r;
     });
-    return { id, def, groups, total, ok: total >= def.total && groups.every((x) => x.ok) };
+    return { type: p.type, label: p.label, id: p.id, def, groups, total, ok: total >= def.total && groups.every((x) => x.ok) };
   }
 
-  // 只屬於輔系的課（沒有對應的主系課程），給「依學期」用
+  // 只屬於雙主修／輔系的課（沒有對應的主系課程），給「依學期」用
   function minorOnlyEntries() {
     const nm = mainNameMap();
     const out = new Map();
-    activeMinors().forEach((id) => minorDef(id).groups.forEach((g) => g.items.forEach((i) => {
-      const it = minorItem(i, nm, minorDef(id));
+    programs().forEach((p) => p.def.groups.forEach((g) => g.items.forEach((i) => {
+      const it = minorItem(i, nm, p.def);
       if (!it.linked && !it.blocked && it.status !== "none" && !out.has(it.key)) {
-        out.set(it.key, { id: "m:" + it.key, name: it.name, credits: it.credits, status: it.status, term: it.term, kind: "minor" });
+        out.set(it.key, { id: "m:" + it.key, name: it.name, credits: it.credits, status: it.status, term: it.term, kind: "minor", prog: p.label });
       }
     })));
     return [...out.values()];
@@ -1061,6 +1103,7 @@
     if (it.term) meta.push(esc(it.term));
     if (it.status !== "none" && it.status !== "done") meta.push(STATUS_LABEL[it.status]);
     if (it.domain) meta.push(esc(it.domain));
+    if (it.unbound) meta.push(`<span class="warn">沒有可綁的正課，不算</span>`);
     if (it.linked) meta.push(`<span class="tag">${it.share ? "兼充主系課程" : "主系課程"}</span>`);
     const mark = it.linked ? `data-mark="${esc(it.linked.id)}"` : `data-mmark="${esc(it.key)}"`;
     const edit = it.linked ? `data-edit="${esc(it.linked.id)}"` : `data-medit="${esc(it.key)}" data-mname="${esc(it.name)}"`;
@@ -1072,10 +1115,10 @@
       </button></div>`;
   }
 
-  let MR = []; // 每個輔系 [已修, 含修課中, 含計劃中]
+  let MR = []; // 每個雙主修／輔系 [已修, 含修課中, 含計劃中]
   function computeMinors() {
     const nm = mainNameMap();
-    MR = activeMinors().map((id) => [3, 2, 1].map((th) => computeMinor(id, th, nm)));
+    MR = programs().map((p) => [3, 2, 1].map((th) => computeMinor(p, th, nm)));
   }
 
   function minorState(m) {
@@ -1087,46 +1130,56 @@
 
   function renderMinor() {
     const box = $("#minor");
-    const rules = minorRules();
-    const pick = `<button type="button" class="btn btn-sm" data-minor-settings>選擇輔系</button>`;
-    if (!rules) {
-      box.innerHTML = `<div class="card minor-empty"><p>還沒有 ${state.settings.admissionYear} 學年度入學的輔系規則（目前有：${minorYears().join("、") || "無"} 學年度）。</p></div>`;
+    const mr = minorRules();
+    const dr = doubleRules();
+    const adm = state.settings.admissionYear;
+    const pick = `<button type="button" class="btn btn-sm" data-minor-settings>選擇雙主修／輔系</button>`;
+    if (!mr && !dr) {
+      box.innerHTML = `<div class="card minor-empty"><p>還沒有 ${adm} 學年度入學的雙主修、輔系規則（雙主修有：${doubleYears().join("、") || "無"}；輔系有：${minorYears().join("、") || "無"} 學年度）。</p></div>`;
       return;
     }
     if (!MR.length) {
-      box.innerHTML = `<div class="card minor-empty"><p>還沒有選輔系。最多可以選 ${MINOR_MAX} 個，輔系的學分另外計算，不算進主系的畢業學分。</p>${pick}</div>`;
+      box.innerHTML = `<div class="card minor-empty"><p>還沒有選雙主修或輔系。雙主修最多 1 個、輔系最多 ${MINOR_MAX} 個，學分另外計算，不算進主系的畢業學分。</p>${pick}</div>`;
       return;
     }
+    const sources = [];
+    if (MR.some((m) => m[0].type === "double")) sources.push(dr.source);
+    if (MR.some((m) => m[0].type === "minor")) sources.push(mr.source);
     box.innerHTML = MR.map((m) => {
       const [d, , p] = m;
       const def = d.def;
       const groups = d.groups.map((gd, gi) => {
         const pg = p.groups[gi];
-        const extra = gd.g.minDomains ? `・${gd.domains} / ${gd.g.minDomains} 個領域` : "";
-        return `<p class="sub-head"><span>${esc(gd.g.name)}${gd.g.minDomains ? `<span class="zone-note">至少跨 ${gd.g.minDomains} 個領域</span>` : ""}</span>
+        const extra = (gd.g.minDomains ? `・${gd.domains} / ${gd.g.minDomains} 個領域` : "") + (gd.g.minLabs ? `・實習 ${gd.labs} / ${gd.g.minLabs} 門` : "");
+        return `<p class="sub-head${gd.g.extra ? " sub-minor" : ""}"><span>${esc(gd.g.name)}${gd.g.minDomains ? `<span class="zone-note">至少跨 ${gd.g.minDomains} 個領域</span>` : ""}</span>
           <span class="num${pg.ok ? "" : " is-due"}">${fmt(gd.got)} / ${fmt(gd.need)} ${gd.unit}${extra}</span></p>
-          <div class="cols-3">${gd.items.map(minorTile).join("")}</div>`;
+          <div class="cols-3">${pg.items.map(minorTile).join("")}</div>`;
       }).join("");
       return `<div class="block">
-        <div class="block-head"><h3>輔系：${esc(def.name)}</h3>${tally(d.total, def.total, "學分")}${minorState(m)}
+        <div class="block-head"><h3>${d.label}：${esc(def.name)}</h3>${tally(d.total, def.total, "學分")}${minorState(m)}
           <span class="rule-note">${esc(def.note)}${def.shareOnly ? "" : " 課名和主系相同的課會直接沿用主系的勾選。"}</span></div>
         ${groups}</div>`;
-    }).join("") + `<p class="minor-foot">${pick}<span class="hint">依「${esc(rules.source)}」整理。</span></p>`;
+    }).join("") + `<p class="minor-foot">${pick}<span class="hint">依「${sources.map(esc).join("」「")}」整理。</span></p>`;
   }
 
-  // 「還缺什麼」裡的輔系項目
+  // 「還缺什麼」裡的雙主修／輔系項目
   function minorGapItems() {
     return MR.filter((m) => !m[2].ok).map((m) => {
       const p = m[2];
       const lines = p.groups.filter((x) => !x.ok).map((x) => {
         const left = x.items.filter((it) => it.status === "none" && !it.blocked);
-        const short = x.g.needCredits
-          ? `${x.g.name}：還差 ${fmt(Math.max(0, x.need - x.got))} 學分${x.domains < (x.g.minDomains || 0) ? `，還要再跨 ${x.g.minDomains - x.domains} 個領域` : ""}`
-          : `${x.g.name}：還差 ${x.need - x.got} 門`;
+        let short;
+        if (x.g.needCredits) {
+          const more = [];
+          if (x.got < x.need) more.push(`還差 ${fmt(x.need - x.got)} 學分`);
+          if (x.domains < (x.g.minDomains || 0)) more.push(`還要再跨 ${x.g.minDomains - x.domains} 個領域`);
+          if (x.labs < (x.g.minLabs || 0)) more.push(`還要再修 ${x.g.minLabs - x.labs} 門實習`);
+          short = `${x.g.name}：${more.join("，")}`;
+        } else short = `${x.g.name}：還差 ${x.need - x.got} 門`;
         return `<li>${esc(short)}<span class="meta">可選：${left.slice(0, 8).map((it) => esc(it.name)).join("、")}${left.length > 8 ? " 等" : ""}</span></li>`;
       });
-      if (p.total < p.def.total) lines.push(`<li>輔系總學分還差 ${fmt(p.def.total - p.total)} 學分</li>`);
-      return { title: `輔系：${p.def.name}`, need: p.total < p.def.total ? `${fmt(p.def.total - p.total)} 學分` : "條件", body: `<ul>${lines.join("")}</ul>` };
+      if (p.total < p.def.total) lines.push(`<li>${p.label}總學分還差 ${fmt(p.def.total - p.total)} 學分</li>`);
+      return { title: `${p.label}：${p.def.name}`, need: p.total < p.def.total ? `${fmt(p.def.total - p.total)} 學分` : "條件", body: `<ul>${lines.join("")}</ul>` };
     });
   }
 
@@ -1376,30 +1429,39 @@
     sdlg.showModal();
   });
   $("#btn-settings-cancel").addEventListener("click", () => sdlg.close());
-  // 輔系選單：依設定的入學學年找規則（改了入學學年要重新整理選項）
+  // 雙主修、輔系選單：依設定的入學學年找規則（改了入學學年要重新整理選項）
+  function fillSelect(sel, rules, cur) {
+    const opts = rules ? Object.entries(rules.list).filter(([id]) => id !== D.id) : [];
+    const v = (sel.dataset.touched && sel.value) || cur || "";
+    sel.innerHTML = `<option value="">不修</option>` + opts.map(([id, m]) => `<option value="${esc(id)}">${esc(m.name)}</option>`).join("");
+    sel.value = opts.some(([id]) => id === v) ? v : "";
+    sel.disabled = !rules;
+    delete sel.dataset.touched;
+  }
   function fillMinorSelects() {
     const f = sform.elements;
     const adm = parseInt(f.admissionYear.value, 10);
-    const rules = (window.MINORS || {})[adm];
-    const opts = rules ? Object.entries(rules.list).filter(([id]) => id !== D.id) : [];
-    $("#minor-hint").textContent = rules
-      ? `依 ${adm} 學年度的輔系規定，最多 ${MINOR_MAX} 個；學分另外計算，不算進主系畢業學分。`
-      : `還沒有 ${adm} 學年度的輔系規則（目前有：${minorYears().join("、") || "無"}）。`;
-    [f.minor1, f.minor2].forEach((sel, i) => {
-      const cur = (sel.dataset.touched && sel.value) || state.minors[i] || "";
-      sel.innerHTML = `<option value="">不修</option>` + opts.map(([id, m]) => `<option value="${esc(id)}">${esc(m.name)}</option>`).join("");
-      sel.value = opts.some(([id]) => id === cur) ? cur : "";
-      sel.disabled = !rules;
-      delete sel.dataset.touched;
-    });
+    const mr = (window.MINORS || {})[adm];
+    const dr = (window.DOUBLES || {})[adm];
+    $("#minor-hint").textContent = [
+      dr ? `雙主修最多 1 個` : `還沒有 ${adm} 學年度的雙主修規則（目前有：${doubleYears().join("、") || "無"}）`,
+      mr ? `輔系最多 ${MINOR_MAX} 個` : `還沒有 ${adm} 學年度的輔系規則（目前有：${minorYears().join("、") || "無"}）`,
+    ].join("；") + "。同一個系不能同時是雙主修和輔系，學分都另外計算，不算進主系畢業學分。";
+    fillSelect(f.double, dr, state.double);
+    [f.minor1, f.minor2].forEach((sel, i) => fillSelect(sel, mr, state.minors[i]));
   }
   sform.elements.admissionYear.addEventListener("change", () => {
-    [sform.elements.minor1, sform.elements.minor2].forEach((s) => (s.dataset.touched = "1"));
+    [sform.elements.double, sform.elements.minor1, sform.elements.minor2].forEach((s) => (s.dataset.touched = "1"));
     fillMinorSelects();
   });
   sform.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const f = sform.elements;
+    const dbl = f.double.disabled ? state.double : f.double.value;
+    if (dbl && !f.minor1.disabled && [f.minor1.value, f.minor2.value].includes(dbl)) {
+      alert("同一個系不能同時是雙主修和輔系。");
+      return;
+    }
     const adm = parseInt(f.admissionYear.value, 10);
     if (adm >= 90 && adm <= 150) state.settings.admissionYear = adm;
     const sid = cleanSid(f.studentId.value);
@@ -1407,8 +1469,10 @@
     if (!renameProfile(sid)) return;
     state.settings.overflow = sform.querySelector("input[name=overflow]:checked").value;
     state.settings.theme = sform.querySelector("input[name=theme]:checked").value;
-    // 該入學學年沒有輔系規則時（選單停用），保留原本選的輔系
+    // 該入學學年沒有規則時（選單停用），保留原本的選擇
+    state.double = dbl && dbl !== D.id ? dbl : "";
     if (!f.minor1.disabled) state.minors = [...new Set([f.minor1.value, f.minor2.value].filter((x) => x && x !== D.id))];
+    state.minors = state.minors.filter((x) => x !== state.double);
     sdlg.close();
     save();
   });
