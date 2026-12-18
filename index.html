@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電機工程系課程地圖｜修課進度</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="#top" class="brand">
+      <span class="brand-mark" aria-hidden="true">課</span>
+      <span class="brand-name" id="brand-name">課程地圖</span>
+    </a>
+    <nav class="nav" aria-label="段落">
+      <a href="#sec-req">畢業門檻</a>
+      <a href="#sec-gap">還缺什麼</a>
+      <a href="#sec-map">課程地圖</a>
+      <a href="#sec-bind" id="nav-bind">綁定檢查</a>
+      <a href="#sec-minor">輔系</a>
+      <a href="#sec-term">依學期</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page" id="top">
+  <header class="page-head">
+    <div>
+      <h1 class="page-title">修課進度</h1>
+      <p class="muted">國立臺灣科技大學 <span id="dept-name">電機工程系</span>・畢業門檻 <span id="dept-total" class="num">133</span> 學分</p>
+      <div class="sid" id="sid"></div>
+    </div>
+    <div class="page-actions">
+      <button type="button" class="btn" id="btn-import">匯入 JSON</button>
+      <button type="button" class="btn btn-primary" id="btn-export">匯出 JSON</button>
+      <button type="button" class="btn btn-ghost" id="btn-settings">設定</button>
+      <input type="file" id="file-import" accept="application/json,.json" hidden>
+    </div>
+  </header>
+  <p class="savebar small muted" id="savebar" aria-live="polite"></p>
+
+  <section class="card overview" id="overview" aria-label="總覽"></section>
+
+  <section class="step" id="sec-req">
+    <h2 class="step-title"><span class="n">1</span>畢業門檻</h2>
+    <div class="card card-flush" id="req"></div>
+  </section>
+
+  <section class="step" id="sec-gap">
+    <h2 class="step-title"><span class="n">2</span>還缺什麼<small>已修、修課中、計劃中的課都算進來之後，還沒安排到的部分</small></h2>
+    <div id="gap"></div>
+  </section>
+
+  <section class="step" id="sec-map">
+    <h2 class="step-title"><span class="n">3</span>課程地圖<small>點左邊方格直接標成已修；點課名可以改狀態、填學期</small></h2>
+    <div class="legend" aria-label="圖例">
+      <span><i class="mark s-none"></i>未修</span>
+      <span><i class="mark s-planned"></i>計劃中</span>
+      <span><i class="mark s-taking"></i>修課中</span>
+      <span><i class="mark s-done"></i>已修</span>
+    </div>
+    <div id="map"></div>
+  </section>
+
+  <section class="step" id="sec-bind">
+    <h2 class="step-title"><span class="n">4</span><span id="bind-title">綁定檢查</span><small id="bind-note"></small></h2>
+    <div class="card card-flush" id="bind"></div>
+  </section>
+
+  <section class="step" id="sec-minor">
+    <h2 class="step-title"><span class="n">5</span>輔系<small>輔系學分另外計算，不算進主系的畢業學分；課名和主系相同的課直接沿用主系的勾選（規定不得兼充的除外）</small></h2>
+    <div id="minor"></div>
+  </section>
+
+  <section class="step" id="sec-term">
+    <h2 class="step-title"><span class="n" id="term-n">5</span>依學期</h2>
+    <div id="terms"></div>
+  </section>
+
+  <p class="foot small muted" id="foot">結果請以學校系統和系辦公告為準。</p>
+</main>
+
+<dialog id="dlg-course" class="dlg">
+  <form method="dialog" id="form-course">
+    <h3 id="dlg-course-title">課程</h3>
+    <div class="custom-only field-grid">
+      <label class="field span-2">課程名稱<input name="name" required maxlength="60"></label>
+      <label class="field">學分<input name="credits" type="number" min="0" max="20" step="0.5" required></label>
+      <label class="field">課程代碼（選填）<input name="code" maxlength="12" placeholder="例如 EE4303" id="code-input"></label>
+      <label class="field gened-only">通識向度
+        <select name="dim"></select>
+      </label>
+    </div>
+    <fieldset class="field status-field">
+      <legend>狀態</legend>
+      <div class="seg" id="seg-status">
+        <label><input type="radio" name="status" value="none"><span>未修</span></label>
+        <label><input type="radio" name="status" value="planned"><span>計劃中</span></label>
+        <label><input type="radio" name="status" value="taking"><span>修課中</span></label>
+        <label><input type="radio" name="status" value="done"><span>已修</span></label>
+      </div>
+    </fieldset>
+    <label class="field">學年期<select name="term"></select></label>
+    <label class="field elective-only">排在課程地圖的<select name="zone"></select></label>
+    <p class="dlg-warn" id="dlg-warn"></p>
+    <div class="dlg-actions">
+      <button type="button" class="btn btn-danger custom-only" id="btn-delete">刪除</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" value="cancel" id="btn-cancel">取消</button>
+      <button type="submit" class="btn btn-primary" value="ok">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-list" class="dlg dlg-list">
+  <div class="dlg-inner">
+    <div class="dlg-list-head">
+      <h3 id="dlg-list-title">課程</h3>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-list-close">關閉</button>
+    </div>
+    <div id="dlg-list-body" class="dlg-list-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-profile" class="dlg dlg-list dlg-profile">
+  <div class="dlg-inner">
+    <div class="dlg-list-head">
+      <h3 id="dlg-profile-title">修課紀錄</h3>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-profile-close">關閉</button>
+    </div>
+    <div class="dlg-list-body">
+      <p class="hint setup-only">每份修課紀錄綁定一個學號和一個科系，建立後不能改科系。也可以直接匯入之前匯出的 JSON。</p>
+      <div id="profile-list"></div>
+      <form id="form-profile" class="profile-new" novalidate>
+        <p class="sub-head"><span id="profile-new-title">建立新的紀錄</span></p>
+        <div class="field-grid">
+          <label class="field">學號<input name="sid" maxlength="12" autocomplete="off" placeholder="例如 B11312345"></label>
+          <label class="field">科系<select name="dept"></select></label>
+        </div>
+        <label class="check" id="adopt-wrap" hidden><input type="checkbox" name="adopt" checked><span id="adopt-text"></span></label>
+        <p class="dlg-warn" id="profile-warn"></p>
+        <div class="dlg-actions">
+          <button type="button" class="btn" id="btn-profile-import">匯入 JSON</button>
+          <span class="spacer"></span>
+          <button type="submit" class="btn btn-primary">建立</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlg-settings" class="dlg">
+  <form method="dialog" id="form-settings">
+    <h3>設定</h3>
+    <label class="field">學號<input name="studentId" maxlength="12" autocomplete="off" required placeholder="例如 B11312345"></label>
+    <p class="hint" id="settings-dept"></p>
+    <label class="field">入學學年<input name="admissionYear" type="number" min="100" max="130" required></label>
+    <fieldset class="field" id="fs-overflow">
+      <legend id="overflow-legend">正課第 5 門以上、實習第 4 門以上、沒有正課可綁的實習、多修的工程倫理</legend>
+      <label class="radio"><input type="radio" name="overflow" value="elective">算專業選修</label>
+      <label class="radio"><input type="radio" name="overflow" value="free">只算畢業總學分（其他選修）</label>
+      <p class="hint">系上沒有明文規定，「算專業選修」是推論出來的，請向系辦確認。</p>
+    </fieldset>
+    <fieldset class="field">
+      <legend>輔系</legend>
+      <div class="field-grid">
+        <label class="field">輔系一<select name="minor1"></select></label>
+        <label class="field">輔系二<select name="minor2"></select></label>
+      </div>
+      <p class="hint" id="minor-hint"></p>
+    </fieldset>
+    <fieldset class="field">
+      <legend>外觀</legend>
+      <label class="radio"><input type="radio" name="theme" value="auto">跟隨系統</label>
+      <label class="radio"><input type="radio" name="theme" value="light">淺色</label>
+      <label class="radio"><input type="radio" name="theme" value="dark">深色</label>
+    </fieldset>
+    <div class="dlg-actions">
+      <button type="button" class="btn btn-danger" id="btn-reset">清除所有紀錄</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="btn-settings-cancel">取消</button>
+      <button type="submit" class="btn btn-primary">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="js/common.js"></script>
+<script src="js/departments/ee.js"></script>
+<script src="js/departments/arch.js"></script>
+<script src="js/departments/me.js"></script>
+<script src="js/departments/et.js"></script>
+<script src="js/minors/113.js"></script>
+<script src="js/minors/114.js"></script>
+<script src="js/minors/115.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
