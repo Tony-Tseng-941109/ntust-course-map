@@ -244,6 +244,7 @@
     if (theme) state.settings.theme = theme;
     if (!readTheme()) writeStore(THEME_KEY, state.settings.theme);
     writeStore(CURRENT_KEY, sid);
+    histReset();
   }
 
   // 學號 B11312345 → 入學學年 113
@@ -265,6 +266,7 @@
     profiles.push({ sid, dept });
     saveProfiles();
     persist();
+    histReset();
   }
 
   // 改學號：紀錄搬到新學號下，科系不變
@@ -291,8 +293,18 @@
         state = defaultState();
         state.settings.theme = theme;
         removeStore(CURRENT_KEY);
+        histReset();
       }
     }
+  }
+
+  // 復原用的歷史：每次 save() 記下修改前的整份紀錄。只放在記憶體，切換紀錄或重新整理就清空
+  const HIST_MAX = 50;
+  const hist = { undo: [], redo: [], last: null };
+  function histReset() {
+    hist.undo = [];
+    hist.redo = [];
+    hist.last = state && state.studentId ? JSON.stringify(state) : null;
   }
 
   let state = null;
@@ -310,13 +322,93 @@
     state = defaultState(); // 還沒有紀錄：會先請使用者建立
   }
 
-  let undoBefore = null; // 一次改很多門課（成績單、整學期）前的紀錄；之後有其他修改就不能再復原
   function save() {
-    undoBefore = null;
-    if ($("#term-ask").dataset.mode === "undo") hideTermAsk();
+    if (["undo", "redo"].includes($("#term-ask").dataset.mode)) hideTermAsk();
+    track();
     state.updatedAt = new Date().toISOString();
     persist();
     render();
+  }
+
+  // ---------------------------------------------------------------- 復原與重做
+  // 比較內容時不看時間、外觀和學號（外觀所有紀錄共用；改學號不能用復原改回去）
+  function canon(json) {
+    const x = JSON.parse(json);
+    ["updatedAt", "exportedAt", "studentId"].forEach((k) => delete x[k]);
+    delete x.settings.theme;
+    const sort = (v) => (Array.isArray(v) ? v.map(sort) : v && typeof v === "object"
+      ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
+    return JSON.stringify(sort(x));
+  }
+  function track() {
+    if (!state.studentId) return;
+    const now = JSON.stringify(state);
+    if (hist.last && canon(hist.last) !== canon(now)) {
+      hist.undo.push(hist.last);
+      if (hist.undo.length > HIST_MAX) hist.undo.shift();
+      hist.redo = [];
+    }
+    hist.last = now;
+  }
+  // 用一句話說明 a → b 改了什麼
+  function describe(aJson, bJson) {
+    const [a, b] = [JSON.parse(aJson), JSON.parse(bJson)];
+    const flat = (x) => {
+      const m = new Map();
+      Object.entries(x.records || {}).forEach(([id, r]) => catalog[id] && m.set("r:" + id, { name: catalog[id].name, ...r }));
+      Object.entries(x.minorRecords || {}).forEach(([k, r]) => m.set("m:" + k, { name: k.split("@")[0], ...r }));
+      (x.custom || []).forEach((c) => m.set("c:" + c.id, c));
+      (x.minorCustom || []).forEach((c) => m.set("x:" + c.id, c));
+      return m;
+    };
+    const [fa, fb] = [flat(a), flat(b)];
+    const out = [...new Set([...fa.keys(), ...fb.keys()])].map((k) => {
+      const p = fa.get(k);
+      const q = fb.get(k);
+      const own = /^[cx]:/.test(k);
+      const name = `「${(q || p).name}」`;
+      if (own && !p) return { text: `新增${name}` };
+      if (own && !q) return { text: `刪除${name}` };
+      const [ps, qs] = [(p && p.status) || "none", (q && q.status) || "none"];
+      const [pt, qt] = [(p && p.term) || "", (q && q.term) || ""];
+      if (ps !== qs) return { text: `${name}標成${STATUS_LABEL[qs]}`, to: qs };
+      if (pt !== qt) return { text: qt ? `${name}學期改成 ${qt}` : `清除${name}的學期` };
+      return JSON.stringify(p) !== JSON.stringify(q) ? { text: `修改${name}` } : null;
+    }).filter(Boolean);
+    if (out.length === 1) return out[0].text;
+    if (out.length) return out[0].to && out.every((x) => x.to === out[0].to) ? `${out.length} 門課標成${STATUS_LABEL[out[0].to]}` : `更改 ${out.length} 門課`;
+    const set = (x) => JSON.stringify([x.settings.admissionYear, x.settings.overflow, x.double, x.minors]);
+    return set(a) !== set(b) ? "更改設定" : "移動選修課的位置";
+  }
+  function timeTravel(from, to, isUndo) {
+    if (!from.length || !state.studentId) return;
+    const cur = JSON.stringify(state);
+    const target = from.pop();
+    to.push(cur);
+    const text = isUndo ? describe(target, cur) : describe(cur, target);
+    const keep = { sid: state.studentId, theme: state.settings.theme, exportedAt: state.exportedAt };
+    state = normalize(JSON.parse(target));
+    state.studentId = keep.sid;
+    state.settings.theme = keep.theme;
+    state.exportedAt = keep.exportedAt;
+    state.updatedAt = new Date().toISOString();
+    hist.last = JSON.stringify(state);
+    persist();
+    render();
+    if (isUndo) showToast(`已復原：${text}`, "redo", "重做", 8000);
+    else showToast(`已重做：${text}`, "undo", "復原", 8000);
+  }
+  const undo = () => timeTravel(hist.undo, hist.redo, true);
+  const redo = () => timeTravel(hist.redo, hist.undo, false);
+  const MAC = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  function renderHist() {
+    const set = (el, label, list, text, key) => {
+      el.disabled = !list.length;
+      el.title = list.length ? `${label}：${text()}（${key}）` : `沒有可以${label}的修改`;
+    };
+    const top = (l) => l[l.length - 1];
+    set($("#btn-undo"), "復原", hist.undo, () => describe(top(hist.undo), hist.last), MAC ? "⌘Z" : "Ctrl+Z");
+    set($("#btn-redo"), "重做", hist.redo, () => describe(hist.last, top(hist.redo)), MAC ? "⇧⌘Z" : "Ctrl+Y");
   }
 
   // ---------------------------------------------------------------- 條目
@@ -611,6 +703,7 @@
     R = [compute(3), compute(2), compute(1)];
     computeMinors();
     renderDept();
+    renderHist();
     renderSavebar();
     renderSid();
     renderOverview();
@@ -972,7 +1065,7 @@
         <span class="cmeta">${meta.join("　")}</span>
       </button></div>`;
   }
-  const courses = (ids) => ids.map(courseHTML).join("");
+  const courses = (ids) => ids.map((id) => courseHTML(id)).join(""); // 不能直接傳 courseHTML：map 的索引會被當成 draggable
   const customOf = (cat) => state.custom.filter((x) => x.cat === cat).map((x) => x.id);
   const addBtn = (cat, label) => `<button type="button" class="add" data-add="${cat}">＋ 新增${label || C.customCategories[cat].label}課程</button>`;
   const tally = (got, target, unit) => `<span class="tally">${fmt(got)} <span class="of">/ ${fmt(target)}${unit ? " " + unit : ""}</span></span>`;
@@ -1566,6 +1659,7 @@
     else state.custom = state.custom.filter((c) => c.id !== editing.id);
     dlg.close();
     save();
+    offerUndo(`已刪除「${x.name}」`);
   });
 
   // 課程地圖只寫學年時，勾選後問一下是哪個學期，點一下就填好；不理它就維持未填
@@ -1589,26 +1683,31 @@
     clearTimeout(termAskTimer);
     termAskTimer = setTimeout(hideTermAsk, 15000);
   }
-  // 一次改很多門課之後（要在 save() 之後呼叫），60 秒內、還沒做其他修改前可以復原
-  const snapshot = () => ({ sid: state.studentId, json: JSON.stringify(state) });
-  function offerUndo(before, text) {
-    undoBefore = before;
+  function showToast(text, action, label, ms) {
     const box = $("#term-ask");
     clearTimeout(termAskTimer);
-    box.innerHTML = `<span class="ta-text">${esc(text)}</span><span class="ta-btns"><button type="button" class="btn btn-sm" data-undo>復原</button></span>`;
-    box.dataset.mode = "undo";
+    box.innerHTML = `<span class="ta-text">${esc(text)}</span><span class="ta-btns"><button type="button" class="btn btn-sm" data-hist="${action}">${label}</button></span>`;
+    box.dataset.mode = action;
     box.hidden = false;
-    termAskTimer = setTimeout(hideTermAsk, 60000);
+    termAskTimer = setTimeout(hideTermAsk, ms);
   }
+  // 一次改很多或刪除之後提醒可以復原，要在 save() 之後呼叫
+  const offerUndo = (text) => showToast(text, "undo", "復原", 30000);
+  $("#btn-undo").addEventListener("click", undo);
+  $("#btn-redo").addEventListener("click", redo);
+  document.addEventListener("keydown", (ev) => {
+    if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || drag) return;
+    if (document.querySelector("dialog[open]") || ev.target.closest("input, textarea, select")) return; // 打字時用瀏覽器自己的復原
+    const k = ev.key.toLowerCase();
+    if (k !== "z" && !(k === "y" && !ev.shiftKey)) return;
+    ev.preventDefault();
+    if (k === "y" || ev.shiftKey) redo(); else undo();
+  });
   $("#term-ask").addEventListener("click", (ev) => {
-    if (ev.target.closest("[data-undo]")) {
-      const u = undoBefore;
+    const h = ev.target.closest("[data-hist]");
+    if (h) {
       hideTermAsk();
-      if (!u || u.sid !== state.studentId) return;
-      state = normalize(JSON.parse(u.json));
-      state.studentId = u.sid;
-      state.settings.theme = readTheme() || state.settings.theme;
-      save();
+      if (h.dataset.hist === "undo") undo(); else redo();
       return;
     }
     const b = ev.target.closest("[data-ask-term]");
@@ -1735,7 +1834,7 @@
     save();
   });
   $("#btn-reset").addEventListener("click", () => {
-    if (!confirm(`清除 ${state.studentId} 的所有修課紀錄？學號、科系、雙主修／輔系的選擇和其他設定會保留。建議先匯出 JSON 備份，清除後無法復原。`)) return;
+    if (!confirm(`清除 ${state.studentId} 的所有修課紀錄？學號、科系、雙主修／輔系的選擇和其他設定會保留。建議先匯出 JSON 備份；清除後可以按「復原」救回，但重新整理網頁後就不行。`)) return;
     const { settings, double, minors } = state;
     const sid = state.studentId;
     state = defaultState();
@@ -1745,6 +1844,7 @@
     state.minors = minors;
     sdlg.close();
     save();
+    offerUndo("已清除所有修課紀錄");
   });
 
   // ---------------------------------------------------------------- 匯入匯出
@@ -1813,11 +1913,20 @@
     if (!confirm(msg)) { useDept(prevDept); return; }
     next.settings.theme = state.settings.theme;
     if (!ex) { profiles.push({ sid, dept }); saveProfiles(); }
+    // 取代現有紀錄時可以復原
+    const replaced = !ex ? null : sid === state.studentId ? JSON.stringify(state) : JSON.stringify(Object.assign(normalize(readStore(pkey(sid))), { studentId: sid }));
+    const sameProfile = sid === state.studentId;
     state = next;
     state.exportedAt = new Date().toISOString(); // 剛從檔案載入，視為與檔案一致
     persist();
+    if (sameProfile) track();
+    else {
+      histReset();
+      if (replaced && canon(replaced) !== canon(hist.last)) hist.undo.push(replaced);
+    }
     if (pdlg.open) { setupMode = false; pdlg.close(); }
     render();
+    if (replaced && hist.undo.length) offerUndo("已匯入，取代了原本的紀錄");
     window.scrollTo(0, 0);
   });
 
@@ -2046,7 +2155,6 @@
     const live = pasted.filter((r) => r.pick !== "skip");
     const dupes = live.filter((r, i) => !r.target.startsWith("new:") && live.findIndex((x) => x.target === r.target) !== i);
     if (dupes.length && !confirm(`有 ${dupes.length} 門課和其他列對到同一門：${dupes.map((r) => r.name).join("、")}。\n同一門只會記一次，確定套用？`)) return;
-    const before = snapshot();
     let n = 0;
     live.forEach((r) => {
       if (!changes(r)) return;
@@ -2072,7 +2180,7 @@
     });
     tdlg.close();
     save();
-    offerUndo(before, `已從成績單更新 ${n} 門課`);
+    offerUndo(`已從成績單更新 ${n} 門課`);
     window.scrollTo(0, 0);
   });
 
@@ -2126,7 +2234,6 @@
     ev.preventDefault();
     const { to, term, list } = markPlan();
     if (!list.length) return;
-    const before = snapshot();
     list.forEach((e) => {
       const next = { status: to === "keep" ? e.status : to, term: term || e.term };
       // 雙主修／輔系才有的課記在 minorRecords 或 minorCustom
@@ -2137,7 +2244,7 @@
     });
     mdlg.close();
     save();
-    offerUndo(before, [`${list.length} 門課`, to !== "keep" && `標成${STATUS_LABEL[to]}`, term && `移到 ${term}`].filter(Boolean).join("，").replace("，", "已"));
+    offerUndo([`${list.length} 門課`, to !== "keep" && `標成${STATUS_LABEL[to]}`, term && `移到 ${term}`].filter(Boolean).join("，").replace("，", "已"));
   });
   $("#btn-mark-cancel").addEventListener("click", () => mdlg.close());
   $("#terms").addEventListener("click", (ev) => {
@@ -2316,6 +2423,7 @@
     const switchTo = (sid) => {
       [dlg, sdlg, ldlg, pdlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
       openProfile(sid);
+      hideTermAsk();
     };
     const cur = readStore(CURRENT_KEY);
     const fallback = profileOf(cur) ? cur : profiles.length ? profiles[0].sid : "";
@@ -2329,6 +2437,8 @@
         [dlg, sdlg, ldlg, tdlg, mdlg].forEach((x) => { if (x.open) x.close(); });
         state = defaultState();
         state.settings.theme = readTheme() || "auto";
+        histReset();
+        hideTermAsk();
         render();
         openProfiles(true);
         return;
@@ -2337,14 +2447,14 @@
       const raw = readStore(pkey(state.studentId));
       const theme = readTheme();
       const same = !raw || (raw.updatedAt === state.updatedAt && raw.exportedAt === state.exportedAt);
-      if (same && (!theme || theme === state.settings.theme)) {
+      if (same) { // 只換了外觀
+        if (theme && theme !== state.settings.theme) { state.settings.theme = theme; applyTheme(); }
         if (pdlg.open) renderProfileList();
         return;
       }
       endDrag(false);
       openProfile(state.studentId);
-      undoBefore = null; // 別的分頁有新內容，不能再整份復原
-      hideTermAsk();
+      hideTermAsk(); // 別的分頁有新內容，openProfile 已清掉歷史，避免復原時蓋掉
     }
     render();
     if (pdlg.open) renderProfileList();

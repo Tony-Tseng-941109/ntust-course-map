@@ -581,3 +581,12 @@ button.lrow:hover { background: var(--paper-2); color: var(--red-ink); }
 .mrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: 7px 0; font-size: 14px; cursor: pointer; }
 .mrow .cat { display: block; font-size: 12px; color: var(--ink-3); }
 .dlg-mark input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--green); vertical-align: -2px; }
+
+/* 復原與重做 */
+.topbar .nav { margin-left: auto; }
+.hist { display: flex; flex: none; gap: 2px; padding-left: var(--s3); border-left: 1px solid var(--line); }
+.hist-btn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--ink); cursor: pointer; }
+.hist-btn:hover:not(:disabled) { background: var(--paper-2); }
+.hist-btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.hist-btn:disabled { color: var(--line-strong); cursor: default; }
+@media (max-width: 640px) { .topbar .brand-name { display: none; } .topbar-inner { gap: var(--s2); } .hist { padding-left: var(--s1); } }
